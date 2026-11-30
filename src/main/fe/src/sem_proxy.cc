@@ -7,6 +7,9 @@
 
 #include "sem_proxy.h"
 #include "insitu_gpu.h"
+#include "field_codec.h"
+#include "field_codec_gpu.h"
+#include "ppm_image.h"
 
 #include <cartesian_struct_builder.h>
 #include <cartesian_unstruct_builder.h>
@@ -17,6 +20,7 @@
 #include <cxxopts.hpp>
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -55,6 +59,12 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
 
   if (opt.no_seismos && opt.insitu_sismos)
     throw std::runtime_error("--no-seismos et --insitu-sismos sont incompatibles");
+  if (opt.no_seismos && opt.trigger_threshold > 0)
+    throw std::runtime_error("--no-seismos et --trigger-threshold sont incompatibles");
+  if (opt.trigger_threshold > 0)
+    std::filesystem::create_directories(opt.trigger_folder);
+  if (opt.no_seismos && opt.stop_after_receivers > 0)
+    throw std::runtime_error("--no-seismos et --stop-after-receivers sont incompatibles");
 
   seismo_dir_ = opt.seismo_dir;
   readReceivers(opt.receivers_file, opt);
@@ -75,6 +85,8 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
   slice_pos_ = opt.slice_pos;
   slice_folder_ = opt.slice_folder;
   if (is_slices_) std::filesystem::create_directories(slice_folder_);
+  is_slice_image_ = opt.slice_image;
+  if (is_slice_image_) std::filesystem::create_directories(opt.image_folder);
 
   isElastic_ = opt.isElastic;
   cout << boolalpha;
@@ -222,6 +234,20 @@ void SEMproxy::run()
   double insituSismosTime = 0.0;
   double seismoExtractTime = 0.0;  // extraction des recepteurs (dont migration UVM)                   
 
+  // TP3 : declenchement. -1 = recepteur pas encore atteint par l'onde.
+  const bool trigger = opt_.trigger_threshold > 0;
+  std::vector<int> triggerStep(trigger ? nb_receivers_ : 0, -1);
+
+  // TP3 : arret anticipe. On attend que l'onde ait atteint tous les recepteurs,
+  // puis encore stopDelaySteps pas (le temps que l'onde passe), et on s'arrete.
+  const bool stopOn = opt_.stop_after_receivers > 0;
+  const int stopDelaySteps =
+      static_cast<int>(std::lround(opt_.stop_after_receivers / dt_));
+  std::vector<int> arrivalStep(stopOn ? nb_receivers_ : 0, -1);
+  int nbArrived = 0;
+  int lastArrival = -1;  // pas ou le dernier recepteur a ete atteint
+  planned_steps_ = num_sample_;
+
   double sliceWriteTime = 0.0;     // secondes passées à écrire les slices
   int sliceCount = 0;              // nombre de slices écrites
   std::size_t sliceBytes = 0;      // octets écrits au total (slices)
@@ -280,6 +306,37 @@ void SEMproxy::run()
       seismoExtractTime += std::chrono::duration<double>(
                                std::chrono::steady_clock::now() - startExtract)
                                .count();
+    }
+
+    // TP3 : declenchement sur evenement. Un recepteur est "atteint" au premier
+    // pas ou |p| depasse le seuil absolu ; on ecrit alors un snapshot (un seul
+    // si plusieurs recepteurs sont atteints au meme pas). Le test ne lit que
+    // pnAtReceiver, deja sur l'hote : il ne coute presque rien.
+    if (trigger)
+    {
+      const auto startCheck = std::chrono::steady_clock::now();
+      bool declenche = false;
+      for (int r = 0; r < nb_receivers_; r++)
+        if (triggerStep[r] < 0 &&
+            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.trigger_threshold)
+        {
+          triggerStep[r] = indexTimeSample;
+          declenche = true;
+        }
+      trigger_check_s_ += std::chrono::duration<double>(
+                              std::chrono::steady_clock::now() - startCheck)
+                              .count();
+      if (declenche)
+      {
+        const auto startWrite = std::chrono::steady_clock::now();
+        trigger_bytes_ += saveSnapshot(indexTimeSample, solverData.m_pnGlobal,
+                                       opt_.trigger_folder, trigger_sync_s_,
+                                       trigger_copy_s_);
+        trigger_write_s_ += std::chrono::duration<double>(
+                                std::chrono::steady_clock::now() - startWrite)
+                                .count();
+        trigger_count_++;
+      }
     }
 
     // Sismos in-situ : on ajoute la valeur de ce pas a chaque accumulateur.
@@ -427,6 +484,11 @@ void SEMproxy::run()
       sliceCount++;
     }
 
+
+    // Image PPM de la slice (TP3, partie 1), memes pas que les slices
+    if (is_slice_image_ && indexTimeSample % snap_time_interval_ == 0)
+      image_bytes_ += saveSliceImage(indexTimeSample, solverData.m_pnGlobal);
+
     swap(i1, i2);
 
     auto tmp = solverData.m_i1;
@@ -438,6 +500,49 @@ void SEMproxy::run()
 #endif
     totalOutputTime += std::chrono::duration_cast<system_clock::duration>(
         std::chrono::steady_clock::now() - startOutputTime);
+
+    // TP3 : arret anticipe. Le test ne lit que pnAtReceiver (deja sur l'hote) ;
+    // il est fait a la fin du pas, quand toutes les sorties du pas sont ecrites.
+    if (stopOn)
+    {
+      const auto startStop = std::chrono::steady_clock::now();
+      for (int r = 0; r < nb_receivers_; r++)
+        if (arrivalStep[r] < 0 &&
+            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.stop_threshold)
+        {
+          arrivalStep[r] = indexTimeSample;
+          if (++nbArrived == nb_receivers_) lastArrival = indexTimeSample;
+        }
+      const bool arret = lastArrival >= 0 &&
+                         indexTimeSample >= lastArrival + stopDelaySteps &&
+                         indexTimeSample + 1 < num_sample_;
+      stop_check_s_ += std::chrono::duration<double>(
+                           std::chrono::steady_clock::now() - startStop)
+                           .count();
+      if (arret)
+      {
+        stop_step_ = indexTimeSample;
+        stop_reason_ = "receivers";
+        break;
+      }
+    }
+  }
+
+  // Arret anticipe : la suite (sismos, analyses de fin, metriques) ne porte que
+  // sur les pas vraiment calcules.
+  if (stop_step_ >= 0)
+  {
+    num_sample_ = stop_step_ + 1;
+    std::cout << "---- Early stop         : step " << stop_step_ << " (t = "
+              << stop_step_ * dt_ << " s) instead of " << planned_steps_
+              << " steps, last receiver reached at step " << lastArrival
+              << ", " << 100.0 * (planned_steps_ - num_sample_) / planned_steps_
+              << " % of the steps saved." << std::endl;
+  }
+  else if (stopOn)
+  {
+    std::cout << "---- Early stop         : not triggered (" << nbArrived << "/"
+              << nb_receivers_ << " receivers reached)." << std::endl;
   }
   
   const auto tWrite0 = std::chrono::steady_clock::now();
@@ -576,6 +681,14 @@ void SEMproxy::run()
 
   seismo_extract_s_ = seismoExtractTime;  // pour metrics.csv
 
+  if (trigger)
+  {
+    writeTriggers(triggerStep);
+    std::cout << "---- Triggered snapshots : " << trigger_count_ << " ("
+              << trigger_bytes_ << " bytes, " << trigger_write_s_
+              << " s write, " << trigger_check_s_ << " s check)." << std::endl;
+  }
+
   if (!opt_.no_seismos)
   {
     std::cout << "---- Seismo extract time : " << seismoExtractTime
@@ -633,6 +746,22 @@ void SEMproxy::run()
 // Écrit un snapshot : un fichier CSV avec la pression de tous les noeuds
 std::size_t SEMproxy::saveSnapshot(int timestep, const arrayReal& field)
 {
+  return saveSnapshot(timestep, field, snap_folder_, snapshotSyncTime_,
+                      snapshotCopyTime_);
+}
+
+// Meme ecriture, dans un dossier donne, avec ses propres compteurs (utilise
+// aussi par les snapshots declenches du TP3, pour ne pas les melanger).
+std::size_t SEMproxy::saveSnapshot(int timestep, const arrayReal& field,
+                                   const std::string& folder, double& syncTime,
+                                   double& copyTime)
+{
+  // quantification sur le GPU : l'hote ne lit que les donnees reduites,
+  // la sonde de copie est faite dans saveSnapshotBin
+  const bool encodeOnDevice = opt_.snap_format != "csv" &&
+                              opt_.snap_format != "bin" &&
+                              opt_.quant_where == "device";
+  if (!encodeOnDevice)
   {
     // sonde (sujet) : 1re lecture du champ par le CPU = migration GPU -> hote
 #ifdef USE_KOKKOS
@@ -642,12 +771,14 @@ std::size_t SEMproxy::saveSnapshot(int timestep, const arrayReal& field)
     double touch = 0.0;
     for (int n = 0; n < m_mesh->getNumberOfNodes(); n++) touch += field(n, i1);
     touchSink_ += touch;
-    snapshotCopyTime_ += std::chrono::duration<double>(
-                             std::chrono::steady_clock::now() - startCopy)
-                             .count();
+    copyTime += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - startCopy)
+                    .count();
   }
+  if (opt_.snap_format != "csv")
+    return saveSnapshotBin(timestep, field, folder, syncTime, copyTime);
   std::ostringstream name;
-  name << snap_folder_ << "/snapshot_" << std::setw(6) << std::setfill('0')
+  name << folder << "/snapshot_" << std::setw(6) << std::setfill('0')
        << timestep << ".csv";
 
   std::ofstream file(name.str());
@@ -671,11 +802,238 @@ std::size_t SEMproxy::saveSnapshot(int timestep, const arrayReal& field)
       ::fsync(fd);  // force l'ecriture reelle sur le disque
       ::close(fd);
     }
-    snapshotSyncTime_ += std::chrono::duration<double>(
-                             std::chrono::steady_clock::now() - t0)
-                             .count();
+    syncTime += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count();
   }
   return bytes;  // octets écrits
+}
+
+std::size_t SEMproxy::saveSnapshotBin(int timestep, const arrayReal& field,
+                                      const std::string& folder, double& syncTime,
+                                      double& copyTime)
+{
+  const int nbNodes = m_mesh->getNumberOfNodes();
+  const std::size_t N = static_cast<std::size_t>(nbNodes);
+  std::size_t bytes = 0;
+
+  if (snapCoordsFolders_.insert(folder).second)  // 1re fois dans ce dossier
+  {
+    std::vector<float> xyz(3 * N);
+    for (int n = 0; n < nbNodes; n++)
+      for (int d = 0; d < 3; d++)
+        xyz[3 * static_cast<std::size_t>(n) + d] =
+            static_cast<float>(m_mesh->nodeCoord(n, d));
+    const std::string cname = folder + "/coords.bin";
+    std::ofstream fc(cname, std::ios::binary);
+    if (!fc) throw std::runtime_error("Cannot open " + cname);
+    const field_codec::Header hc = field_codec::make_header(
+        static_cast<std::uint32_t>(xyz.size()), 0, field_codec::RAW_F32, 32,
+        0.f, 0.f);
+    fc.write(reinterpret_cast<const char*>(&hc), sizeof(hc));
+    fc.write(reinterpret_cast<const char*>(xyz.data()),
+             static_cast<std::streamsize>(xyz.size() * sizeof(float)));
+    bytes += static_cast<std::size_t>(fc.tellp());
+    fc.close();
+    if (opt_.fsync_snapshots) syncFile(cname);
+  }
+
+  const std::string& fmt = opt_.snap_format;
+  field_codec::Codec codec = field_codec::RAW_F32;
+  std::uint32_t nbits = 32;
+  float vmin = 0.f, vmax = 0.f;
+#ifdef USE_KOKKOS
+  const bool onDevice = (fmt != "bin") && (opt_.quant_where == "device");
+#else
+  const bool onDevice = false;
+#endif
+  const int col = i1;
+
+  std::vector<float> rawHost;
+  std::vector<std::uint8_t> host8;
+  std::vector<std::uint16_t> host16;
+#ifdef USE_KOKKOS
+  Kokkos::View<std::uint8_t*, MemSpace> dev8;
+  Kokkos::View<std::uint16_t*, MemSpace> dev16;
+#endif
+  const char* payload = nullptr;
+  std::size_t payloadBytes = 0;
+
+  const auto tEnc0 = std::chrono::steady_clock::now();
+  if (fmt == "bin")
+  {
+    rawHost.resize(N);
+    for (int n = 0; n < nbNodes; n++) rawHost[n] = field(n, col);
+    payload = reinterpret_cast<const char*>(rawHost.data());
+    payloadBytes = N * sizeof(float);
+  }
+  else
+  {
+    std::uint32_t levels = 0;
+    float scale = 0.f;
+    if (fmt == "f16")
+    {
+      codec = field_codec::F16;
+      nbits = 16;
+    }
+    else
+    {
+      codec = field_codec::QUANT;
+      nbits = (fmt == "q8") ? 8u : 16u;
+      const RunningStats st =
+          onDevice ? computeStatsDevice(field) : computeStatsHost(field);
+      vmin = static_cast<float>(st.min);
+      vmax = static_cast<float>(st.max);
+      levels = field_codec::quant_levels(nbits);
+      scale = field_codec::quant_scale(vmin, vmax, nbits);
+    }
+
+    if (onDevice)
+    {
+#ifdef USE_KOKKOS
+      if (nbits == 8)
+      {
+        dev8 = Kokkos::View<std::uint8_t*, MemSpace>(
+            Kokkos::view_alloc(Kokkos::WithoutInitializing, "snap_q8"), N);
+        Kokkos::parallel_for(
+            "snap_q8", nbNodes,
+            field_codec::QuantizeKernel<arrayReal, decltype(dev8)>{
+                field, col, dev8, vmin, scale, levels});
+        payload = reinterpret_cast<const char*>(dev8.data());
+        payloadBytes = N;
+      }
+      else
+      {
+        dev16 = Kokkos::View<std::uint16_t*, MemSpace>(
+            Kokkos::view_alloc(Kokkos::WithoutInitializing, "snap_16"), N);
+        if (codec == field_codec::F16)
+          Kokkos::parallel_for(
+              "snap_f16", nbNodes,
+              field_codec::HalfKernel<arrayReal, decltype(dev16)>{field, col,
+                                                                  dev16});
+        else
+          Kokkos::parallel_for(
+              "snap_q16", nbNodes,
+              field_codec::QuantizeKernel<arrayReal, decltype(dev16)>{
+                  field, col, dev16, vmin, scale, levels});
+        payload = reinterpret_cast<const char*>(dev16.data());
+        payloadBytes = 2 * N;
+      }
+      Kokkos::fence();
+#endif
+    }
+    else
+    {
+#ifdef USE_KOKKOS
+      Kokkos::fence();
+#endif
+      if (nbits == 8)
+      {
+        host8.resize(N);
+        for (int n = 0; n < nbNodes; n++)
+          host8[n] = static_cast<std::uint8_t>(
+              field_codec::quantize(field(n, col), vmin, scale, levels));
+        payload = reinterpret_cast<const char*>(host8.data());
+        payloadBytes = N;
+      }
+      else
+      {
+        host16.resize(N);
+        for (int n = 0; n < nbNodes; n++)
+          host16[n] =
+              (codec == field_codec::F16)
+                  ? field_codec::float_to_half(field(n, col))
+                  : static_cast<std::uint16_t>(field_codec::quantize(
+                        field(n, col), vmin, scale, levels));
+        payload = reinterpret_cast<const char*>(host16.data());
+        payloadBytes = 2 * N;
+      }
+    }
+  }
+  snapshotEncodeTime_ += std::chrono::duration<double>(
+                             std::chrono::steady_clock::now() - tEnc0)
+                             .count();
+
+  if (onDevice)
+  {
+    const auto startCopy = std::chrono::steady_clock::now();
+    double touch = 0.0;
+    if (payloadBytes == N)
+    {
+      const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(payload);
+      for (std::size_t i = 0; i < N; i++) touch += p[i];
+    }
+    else
+    {
+      const std::uint16_t* p = reinterpret_cast<const std::uint16_t*>(payload);
+      for (std::size_t i = 0; i < N; i++) touch += p[i];
+    }
+    touchSink_ += touch;
+    copyTime += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - startCopy)
+                    .count();
+  }
+
+  std::ostringstream name;
+  name << folder << "/snapshot_" << std::setw(6) << std::setfill('0')
+       << timestep << ".bin";
+  std::ofstream file(name.str(), std::ios::binary);
+  if (!file) throw std::runtime_error("Cannot open " + name.str());
+
+  std::vector<std::uint8_t> rleBuf;
+  std::uint32_t codecId = codec;
+  if (opt_.snap_rle)
+  {
+    const auto tRle0 = std::chrono::steady_clock::now();
+    field_codec::rle_encode(reinterpret_cast<const std::uint8_t*>(payload), N,
+                            payloadBytes / N, rleBuf);
+    snapshotRleTime_ += std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - tRle0)
+                            .count();
+    if (rleBuf.size() < payloadBytes)
+    {
+      payload = reinterpret_cast<const char*>(rleBuf.data());
+      payloadBytes = rleBuf.size();
+      codecId |= field_codec::RLE_FLAG;
+    }
+  }
+
+  const field_codec::Header hd = field_codec::make_header(
+      static_cast<std::uint32_t>(nbNodes), static_cast<std::uint32_t>(timestep),
+      static_cast<field_codec::Codec>(codecId), nbits, vmin, vmax);
+  file.write(reinterpret_cast<const char*>(&hd), sizeof(hd));
+  file.write(payload, static_cast<std::streamsize>(payloadBytes));
+  bytes += static_cast<std::size_t>(file.tellp());
+
+  if (opt_.fsync_snapshots)
+  {
+    file.close();
+    const auto t0 = std::chrono::steady_clock::now();
+    syncFile(name.str());
+    syncTime += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count();
+  }
+  return bytes;
+}
+
+// TP3 : pas de declenchement de chaque recepteur (-1 = jamais atteint)
+void SEMproxy::writeTriggers(const std::vector<int>& triggerStep) const
+{
+  const std::string nom = opt_.trigger_folder + "/triggers.csv";
+  std::ofstream out(nom);
+  if (!out) throw std::runtime_error("Cannot open " + nom);
+  out << std::setprecision(9) << "receiver,x,y,z,distance,step,t\n";
+  for (int r = 0; r < nb_receivers_; r++)
+  {
+    const double dx = rcv_coords_[r][0] - src_coord_[0];
+    const double dy = rcv_coords_[r][1] - src_coord_[1];
+    const double dz = rcv_coords_[r][2] - src_coord_[2];
+    out << r << ',' << rcv_coords_[r][0] << ',' << rcv_coords_[r][1] << ','
+        << rcv_coords_[r][2] << ',' << std::sqrt(dx * dx + dy * dy + dz * dz)
+        << ',' << triggerStep[r] << ','
+        << (triggerStep[r] < 0 ? -1.0 : triggerStep[r] * dt_) << '\n';
+  }
 }
 
 // Statistiques en flux du champ de pression, calculees sur l'hote (CPU).
@@ -793,6 +1151,231 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
   return bytes;
 }
 
+// ===========================================================================
+// Images PPM des slices (TP3, partie 1)
+// ===========================================================================
+
+// Indice de la valeur de 'sorted' la plus proche de x ('sorted' est trie).
+static int nearestIndex(const std::vector<float>& sorted, float x)
+{
+  auto it = std::lower_bound(sorted.begin(), sorted.end(), x);
+  if (it == sorted.begin()) return 0;
+  if (it == sorted.end()) return static_cast<int>(sorted.size()) - 1;
+  const int i = static_cast<int>(it - sorted.begin());
+  return (x - sorted[i - 1] <= sorted[i] - x) ? i - 1 : i;
+}
+
+// Construit UNE FOIS la table pixel -> noeud du plan de coupe.
+void SEMproxy::initSliceImage()
+{
+  // --- axe coupe et axes de l'image (horizontal a, vertical b) ---
+  int axis = 2;
+  if (slice_axis_ == "x") axis = 0;
+  if (slice_axis_ == "y") axis = 1;
+  const int a = (axis == 0) ? 1 : 0;
+  const int b = (axis == 2) ? 1 : 2;
+  const float tol = 1e-3f;  // 1 mm, comme saveSlice
+
+  // --- 1. noeuds du plan ---
+  std::vector<int> nodes;
+  std::vector<float> U, V;  // coordonnees dans le plan
+  const int nbNodes = m_mesh->getNumberOfNodes();
+  for (int n = 0; n < nbNodes; n++)
+  {
+    if (std::abs(m_mesh->nodeCoord(n, axis) - slice_pos_) <= tol)
+    {
+      nodes.push_back(n);
+      U.push_back(m_mesh->nodeCoord(n, a));
+      V.push_back(m_mesh->nodeCoord(n, b));
+    }
+  }
+  if (nodes.empty())
+  {
+    std::cerr << "---- Warning : no mesh node on the slice plane, images disabled."
+              << std::endl;
+    is_slice_image_ = false;
+    return;
+  }
+
+  // --- 2. colonnes (Us) et lignes (Vs) distinctes, triees ---
+  auto uniqueSorted = [tol](std::vector<float> v) {
+    std::sort(v.begin(), v.end());
+    std::vector<float> out;
+    for (float x : v)
+      if (out.empty() || x - out.back() > tol) out.push_back(x);
+    return out;
+  };
+  const std::vector<float> Us = uniqueSorted(U);
+  const std::vector<float> Vs = uniqueSorted(V);
+  img_w_ = static_cast<int>(Us.size());
+  img_h_ = static_cast<int>(Vs.size());
+
+  // --- 3. chaque noeud dans sa case : grid[colonne + ligne * largeur] ---
+  std::vector<int> grid(static_cast<std::size_t>(img_w_) * img_h_, -1);
+  for (std::size_t k = 0; k < nodes.size(); k++)
+    grid[nearestIndex(Us, U[k]) + nearestIndex(Vs, V[k]) * img_w_] = nodes[k];
+
+  // --- 4. pixels regulierement espaces -> noeud le plus proche ---
+  //        ligne 0 de l'image = haut = plus grande valeur verticale
+  pix2node_.assign(grid.size(), -1);
+  const float du = (img_w_ > 1) ? (Us.back() - Us.front()) / (img_w_ - 1) : 0.f;
+  const float dv = (img_h_ > 1) ? (Vs.back() - Vs.front()) / (img_h_ - 1) : 0.f;
+  for (int y = 0; y < img_h_; y++)
+  {
+    const int iv = nearestIndex(Vs, Vs.back() - y * dv);
+    for (int x = 0; x < img_w_; x++)
+    {
+      const int iu = nearestIndex(Us, Us.front() + x * du);
+      const int node = grid[iu + iv * img_w_];
+      if (node < 0) throw std::runtime_error("initSliceImage : grille incomplete");
+      pix2node_[x + static_cast<std::size_t>(y) * img_w_] = node;
+    }
+  }
+  std::cout << "---- Slice image : " << img_w_ << " x " << img_h_ << " pixels ("
+            << nodes.size() << " nodes on the plane)." << std::endl;
+}
+
+// Ecrit une image PPM de la slice (version CPU : le champ est lu par l'hote).
+std::size_t SEMproxy::saveSliceImage(int timestep, const arrayReal& field)
+{
+  // --- 0. premiere fois : construire la table pixel -> noeud ---
+  if (pix2node_.empty())
+  {
+    const auto t = std::chrono::steady_clock::now();
+    initSliceImage();
+#ifdef USE_KOKKOS
+    // mode device : copier la table sur le GPU et reserver la place de l'image
+    if (is_slice_image_ && opt_.image_mode == "device")
+    {
+      const int np = static_cast<int>(pix2node_.size());
+      pix2nodeD_ = Kokkos::View<int*>("pix2nodeD", np);
+      imgD_ = Kokkos::View<unsigned char*>("imgD", 3 * np);
+      Kokkos::View<const int*, Kokkos::HostSpace,
+                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>
+          tableCPU(pix2node_.data(), np);
+      Kokkos::deep_copy(pix2nodeD_, tableCPU);
+    }
+#endif
+    image_init_s_ += std::chrono::duration<double>(
+                         std::chrono::steady_clock::now() - t).count();
+    if (!is_slice_image_) return 0;  // aucun noeud sur le plan
+  }
+
+  // --- 1. lecture du champ + max de |p| ---
+#ifdef USE_KOKKOS
+  Kokkos::fence();  // annexe 1 : le calcul du pas est fini
+#endif
+  const auto t0 = std::chrono::steady_clock::now();
+
+  const std::size_t np = pix2node_.size();
+  const bool onDevice = (opt_.image_mode == "device");
+  std::vector<float> vals;  // pressions lues par le CPU (mode host)
+  float localMax = 0.f;
+
+  if (!onDevice)
+  {
+    // CPU : le CPU lit les pressions du plan dans pnGlobal
+    vals.resize(np);
+    for (std::size_t k = 0; k < np; k++)
+    {
+      vals[k] = field(pix2node_[k], i1);
+      localMax = std::max(localMax, std::abs(vals[k]));
+    }
+  }
+  else
+  {
+#ifdef USE_KOKKOS
+    // GPU : chaque fil lit un pixel, on garde le plus grand |p|
+    const auto tab = pix2nodeD_;
+    const auto f = field;
+    const int col = i1;
+    Kokkos::parallel_reduce(
+        "imageMax", static_cast<int>(np),
+        KOKKOS_LAMBDA(const int k, float& m) {
+          const float p = f(tab(k), col);
+          const float a = (p < 0.f) ? -p : p;
+          if (a > m) m = a;
+        },
+        Kokkos::Max<float>(localMax));
+#else
+    throw std::runtime_error("--image-mode device needs a Kokkos build");
+#endif
+  }
+
+  // --- 2. borne : bornes symetriques [-bound, bound], 0 au centre ---
+  float bound = localMax;  // local
+  if (opt_.image_norm == "running")
+  {
+    img_running_max_ = std::max(img_running_max_, localMax);
+    bound = img_running_max_;
+  }
+  else if (opt_.image_norm == "fixed")
+    bound = opt_.image_bound;
+
+  // --- 3. couleurs ---
+  std::vector<ppm::RGB> pixels(np);
+  if (!onDevice)
+  {
+    for (std::size_t k = 0; k < np; k++)
+      pixels[k] = ppm::coolwarm(ppm::normalize_symmetric(vals[k], bound));
+  }
+#ifdef USE_KOKKOS
+  else
+  {
+    // GPU : 1 fil = 1 pixel, il ecrit ses 3 octets (R, G, B) dans imgD_
+    const auto tab = pix2nodeD_;
+    const auto img = imgD_;
+    const auto f = field;
+    const int col = i1;
+    const float b = bound;
+    Kokkos::parallel_for(
+        "imageColors", static_cast<int>(np), KOKKOS_LAMBDA(const int k) {
+          const ppm::RGB c =
+              ppm::coolwarm(ppm::normalize_symmetric(f(tab(k), col), b));
+          img(3 * k) = c.r;
+          img(3 * k + 1) = c.g;
+          img(3 * k + 2) = c.b;
+        });
+    Kokkos::fence();  // annexe 1 : couleurs vraiment finies
+  }
+#endif
+
+  const auto t1 = std::chrono::steady_clock::now();
+  image_extract_s_ += std::chrono::duration<double>(t1 - t0).count();
+
+  // --- 3 bis. transfert de l'image GPU -> CPU (mode device) ---
+#ifdef USE_KOKKOS
+  if (onDevice)
+  {
+    static_assert(sizeof(ppm::RGB) == 3, "RGB doit faire 3 octets");
+    Kokkos::View<unsigned char*, Kokkos::HostSpace,
+                 Kokkos::MemoryTraits<Kokkos::Unmanaged>>
+        imgCPU(reinterpret_cast<unsigned char*>(pixels.data()), 3 * np);
+    Kokkos::deep_copy(imgCPU, imgD_);
+    image_copy_s_ += std::chrono::duration<double>(
+                         std::chrono::steady_clock::now() - t1).count();
+  }
+#endif
+
+  // --- 4. ecriture ---
+  const auto tw = std::chrono::steady_clock::now();
+  std::ostringstream name;
+  name << opt_.image_folder << "/slice_" << std::setw(6) << std::setfill('0')
+       << timestep << ".ppm";
+  const std::size_t bytes = ppm::write_ppm(name.str(), pixels, img_w_, img_h_,
+                                           opt_.image_format == "p6");
+  const auto t2 = std::chrono::steady_clock::now();
+  image_write_s_ += std::chrono::duration<double>(t2 - tw).count();
+  
+  // --- 5. fsync ---
+  syncFile(name.str());
+  image_fsync_s_ += std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - t2).count();
+
+  image_count_++;
+  return bytes;
+}
+
 // Ajoute une ligne dans le fichier de métriques (crée l'en-tête si besoin)
 void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
                             int snapshotCount, std::size_t snapshotBytes,
@@ -829,7 +1412,14 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
             "slice_count,slice_bytes,slice_extract_time_s,slice_fsync_time_s,"
             "fsync,snapshot_sync_time_s,insitu_stats_s,insitu_hist_s,"
             "insitu_vel_s,insitu_write_s,seismo_extract_time_s,"
-            "snapshot_copy_s,insitu_copy_s\n";
+            "snapshot_copy_s,insitu_copy_s,snap_format,snap_encode_s,snap_rle,snap_rle_s,"
+            "trigger_threshold,trigger_count,trigger_bytes,trigger_write_time_s,"
+            "trigger_copy_s,trigger_sync_time_s,trigger_check_time_s,"
+            "stop_after_receivers,stop_threshold,stop_reason,stop_step,"
+            "planned_steps,stop_check_time_s,"
+            "slice_image,image_format,image_norm,image_width,image_height,"
+            "image_init_s,image_extract_s,image_write_s,image_fsync_s,"
+            "image_count,image_bytes,image_mode,image_copy_s\n";
   }
   file << std::setprecision(9) << opt_.ex << ',' << opt_.ey << ',' << opt_.ez
        << ',' << opt_.order << ',' << m_mesh->getNumberOfNodes() << ','
@@ -848,7 +1438,21 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
        << ',' << sliceExtractTime << ',' << sliceFsyncTime << ','
        << (opt_.fsync_snapshots ? 1 : 0) << ',' << snapshotSyncTime_ << ','
        << insitu_stats_s_ << ',' << insitu_hist_s_ << ',' << insitu_vel_s_
-       << ',' << insitu_write_s_ << ',' << seismo_extract_s_ << ',' << snapshotCopyTime_ << ',' << insitu_copy_s_ << '\n';
+       << ',' << insitu_write_s_ << ',' << seismo_extract_s_ << ',' << snapshotCopyTime_ << ',' << insitu_copy_s_ << ',' << opt_.snap_format
+       << ',' << snapshotEncodeTime_ << ',' << (opt_.snap_rle ? 1 : 0)
+       << ',' << snapshotRleTime_ << ','
+       << opt_.trigger_threshold << ',' << trigger_count_ << ','
+       << trigger_bytes_ << ',' << trigger_write_s_ << ',' << trigger_copy_s_
+       << ',' << trigger_sync_s_ << ',' << trigger_check_s_ << ','
+       << opt_.stop_after_receivers << ',' << opt_.stop_threshold << ','
+       << stop_reason_ << ',' << stop_step_ << ',' << planned_steps_ << ','
+       << stop_check_s_ << ','
+       << (is_slice_image_ ? 1 : 0) << ',' << opt_.image_format << ','
+       << opt_.image_norm << ',' << img_w_ << ',' << img_h_ << ','
+       << image_init_s_ << ',' << image_extract_s_ << ',' << image_write_s_
+       << ',' << image_fsync_s_ << ',' << image_count_ << ',' << image_bytes_
+       << ',' << opt_.image_mode << ',' << image_copy_s_
+       << '\n';
 }
 
 // Initialize arrays
