@@ -78,7 +78,7 @@ Sabrina \textsc{Abdelli}\par}
 Ce rapport cherche à répondre à une question : quand et pourquoi le traitement in situ
 est-il utile, et à quel coût ? Nous l'étudions sur FUnTiDES-lite, une simulation de
 propagation d'onde acoustique par éléments spectraux, exécutée sur GPU avec Kokkos.
-Dans le workflow ad-hoc de référence, écrire le champ complet en CSV coûte 20 à 30 fois
+Dans le workflow ad-hoc de référence, écrire le champ complet en CSV coûte environ 20 fois
 le temps de calcul. Faire les mêmes analyses pendant la simulation divise le temps total
 par 21 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments, 64,5
 millions de nœuds), avec les mêmes résultats à l'arrondi près. L'in situ permet aussi
@@ -150,7 +150,10 @@ Compilation & Kokkos (backend CUDA, mémoire unifiée), \code{-O3 -march=native}
 \caption{Machine utilisée pour toutes les mesures du rapport.}
 \end{table}
 
-Toutes les mesures présentées ont été faites sur cette machine, sur GPU. La carte
+Toutes les mesures présentées ont été faites sur cette machine, sur GPU, sauf deux
+exceptions signalées dans le texte : la comparaison CPU de la section~\ref{sec:adhocinsitu}
+et une partie de l'étude du cas $20^3$, faites sur un portable Ryzen~7 ; elles ne
+donnent qu'un ordre de grandeur. La carte
 utilise l'architecture Blackwell, que le Kokkos~4.1 du dépôt ne connaît pas : nous avons
 compilé avec une version récente de Kokkos, qui demande C++20. Ces deux modifications
 restent locales et sont décrites dans \code{BUILD\_GPU.md} ; le code mesuré est celui du
@@ -178,8 +181,10 @@ est $N = 50$ parce qu'en dessous, le GPU n'a pas assez de travail : le coût par
 et par pas vaut 2,5\,ns pour $N = 25$, et se stabilise à 0,5\,ns à partir de $N = 50$
 (section~\ref{sec:scaling}). La plus grande, $N = 200$, est la plus grande pour laquelle
 la simulation tient dans les 8\,Gio du GPU et ses 30 snapshots CSV (42\,Go) sur le
-disque. Le pas de temps est fixé à 0,001\,s, ce qui respecte la condition de stabilité
-CFL pour les trois tailles et donne le même nombre de pas partout : d'une configuration
+disque. Le pas de temps est fixé à 0,001\,s. Il respecte le critère CFL du code
+(facteur de sécurité 0,5) en S et en M ; en L, il le dépasse de 4\,\% (limite
+0,00096\,s), sans instabilité observée. Ce choix donne le même nombre de pas partout :
+d'une configuration
 à l'autre, seule la taille du maillage change. Une sortie tous les 50 pas donne 30
 sorties, assez pour suivre la propagation tout en gardant un volume ad-hoc encore
 mesurable en L.
@@ -192,7 +197,7 @@ Deux temps « sans sortie » apparaissent dans le rapport : le temps total du pr
 (0,83\,s, 6,70\,s et 52,1\,s en S, M et L) et le temps de la boucle de calcul seule,
 colonne \code{compute\_time\_s} (0,54\,s, 6,31\,s et 51,08\,s), qui exclut
 l'initialisation. Les écarts entre tableaux viennent en partie de là ; d'une campagne
-à l'autre, un même temps varie en plus de quelques pour cent au plus(51,08 ou 51,17\,s de
+à l'autre, un même temps varie de quelques pour cent au plus (51,08 ou 51,17\,s de
 calcul en L, par exemple). Trois points
 demandent une attention particulière.
 
@@ -291,7 +296,7 @@ grande simulation en section~\ref{sec:scaling}.
 
 \paragraph{Mesures refaites dans la campagne finale.} Ces mesures du TP1 (3 runs) ont été
 refaites avec 5 runs lors de la campagne finale sur GPU
-(section~\ref{sec:snapref}). L'écriture y est plus rapide(1010,4\,s contre 1315\,s en
+(section~\ref{sec:snapref}). L'écriture y est plus rapide (1010,4\,s contre 1315\,s en
 L, 41 au lieu de 32\,Mo/s), mais la conclusion est la même : les entrées/sorties
 représentent environ 95\,\% du temps total. Toutes les comparaisons qui suivent
 utilisent cette campagne finale.
@@ -446,6 +451,7 @@ d'information, tandis que les analyses nécessitant toutes les valeurs ou un ét
 nœud restent plus coûteuses si les données complètes ne sont pas conservées.
 
 \subsection{Snapshots : ad-hoc contre in situ}
+\label{sec:adhocinsitu}
 
 Pour comparer les deux approches, nous avons mis en place un script qui exécute six
 configurations : la simulation sans sortie, utilisée comme référence, le workflow
@@ -554,7 +560,7 @@ comparable quelle que soit la machine. Ces mesures ayant été réalisées sur d
 différentes, elles donnent un ordre de grandeur et non une comparaison contrôlée.
 \paragraph{Validation.} Sur un même run, l'in situ et l'ad-hoc donnent les mêmes
 résultats à l'arrondi du CSV près : $9 \times 10^{-9}$ en relatif pour les sismogrammes,
-moins de $1{,}3 \times 10^{-6}$ pour les statistiques des snapshots, et 37 nœuds classés
+environ $1{,}3 \times 10^{-6}$ pour les statistiques des snapshots, et 37 nœuds classés
 différemment dans l'histogramme sur $30 \times 8{,}1$ millions (des valeurs à la
 frontière d'une classe). La vitesse déduite des pics in situ est de 1460\,m/s
 ($-2{,}7\,\%$) en L ; il faut se limiter aux nœuds à moins de 600\,m de la source, car
@@ -716,7 +722,9 @@ slices) divisé par le temps de calcul sans sortie (0,54\,s, 6,31\,s et 51,08\,s
 \code{compute\_time\_s}). Dispersion faible : en L, calcul sans sortie 51,08\,s
 [51,03 ; 51,09]. Les snapshots sont écrits sans fsync ; avec fsync, leur écriture
 n'augmente que de 0,4\,\% à 1,5\,\% (mode \code{adhoc\_fsync}, même campagne), car leurs
-fichiers ne tiennent pas en mémoire et partent déjà sur le disque.}
+fichiers ne tiennent pas en mémoire et partent déjà sur le disque. Ces mesures viennent de la campagne des slices,
+distincte de celle du tableau~\ref{tab:snapref} (1010,4\,s d'écriture en L, soit 0,2\,\%
+d'écart).}
 \label{tab:slices}
 \end{table}
 
@@ -747,7 +755,7 @@ double ($\div 96$, $\div 189$, $\div 377$). L'écriture suit le volume : elle es
 par 102, 203 et 402. Le débit est proche pour les deux sorties (41\,Mo/s pour les
 snapshots, 44 à 47\,Mo/s pour les slices) : le gain vient de la quantité de données.
 
-\paragraph{Le calcul va plus vite quand on écrit des sorties.} En L, le calcul seul
+\paragraph{Le temps de calcul mesuré baisse avec les sorties.} En L, le calcul seul
 passe de 51,08\,s sans sortie à 48,73\,s avec slices ($-5\,\%$) et 48,93\,s avec
 snapshots ($-4\,\%$) ; en M, l'écart atteint $-17\,\%$ avec snapshots. L'effet est stable
 sur les 5 répétitions. C'est pourquoi le temps total du processus n'augmente que de
@@ -871,7 +879,7 @@ résultats :
 
 Les dossiers de données correspondants sont listés en annexe~\ref{sec:annexe}.
 
-\subsection{Scalabilité des sorties et extrapolation à 19 milliards de nœuds}
+\subsection{Passage à l'échelle des sorties et extrapolation à 19 milliards de nœuds}
 \label{sec:scaling}
 
 \paragraph{Modèle.} Pour $N$ éléments d'ordre 2 par direction, le maillage compte
@@ -1208,6 +1216,14 @@ devenir prépondérante. Cette explication reste une hypothèse, car nous n'avon
 mesuré séparément cette contribution. C'est la dégradation de l'énergie qui nous conduit
 à retenir 8 bits comme seuil.
 
+\paragraph{Compromis taille, qualité et temps.} En L et par rapport au binaire
+\code{float32}, la quantification sur 8 bits seule divise le volume par 4 pour +5\,\%
+de temps ; ajouter le RLE le divise par 6,9 pour +12\,\%. Dans les deux cas, l'erreur
+maximale reste de 0,4\,\% du pic et l'énergie change de 0,36\,\%. Sur 16 bits, l'erreur
+devient négligeable, mais le volume n'est divisé que par 3,2 pour +16,5\,\%. En dessous
+de 8 bits, le volume baisse encore, mais l'énergie devient fausse. Nous retenons donc
+8 bits, avec le RLE quand l'espace disque compte plus que le temps, et sans RLE sinon.
+
 Sur le cas $20^3$, le taux de compression obtenu avec le RLE passe de plus de 1000 au
 début de la simulation à 1,5 à la fin (figure~\ref{fig:rle}). Au départ, l'onde n'a pas
 encore parcouru tout le domaine : la plupart des valeurs sont donc nulles et forment de
@@ -1356,7 +1372,7 @@ directe perdue (gris), qui n'est non nulle que pour les seuils les plus bas.
 Un seuil trop haut ne déclenche pas pour les récepteurs lointains, et la simulation ne
 s'arrête jamais. Un seuil trop bas déclenche sur de petites oscillations numériques qui
 précèdent l'onde, et l'arrêt coupe la fin de l'onde directe. Entre les deux, le seuil
-biaise encore la vitesse apparente (1397\,m/s avec 0,01, 1164\,m/s avec 0,04), parce que
+biaise encore la vitesse apparente (1397\,m/s avec 0,01, 1167\,m/s avec 0,04), parce que
 l'amplitude diminue en $1/d$ et qu'un seuil fixe est franchi plus tard pour un récepteur
 lointain. Un bon choix est de 10 à 20\,\% du pic du récepteur le plus lointain, qu'on
 peut estimer par la décroissance en $1/d$ ou par un run d'essai ; un seuil relatif
@@ -1375,9 +1391,9 @@ Traitement (L) & Total (s) & Surcoût & Volume écrit \\
 \midrule
 aucune sortie (référence)                        & 52,1   & --           & 0 \\
 sismogrammes, ad-hoc ou in situ                  & 52,4   & +0,6\,\%     & 0,2\,Mo \\
-30 snapshots CSV (ad-hoc, sans l'analyse Python) & 1060,4 & +1935\,\%    & 41,8\,Go \\
+30 snapshots CSV (ad-hoc, sans l'analyse Python) & 1060,4 & +1935\,\%$^{\ddagger}$ & 41,8\,Go \\
 analyses in situ des snapshots, GPU              & 99,1   & +90\,\%$^{*}$ & 2,1\,Go \\
-30 slices                                        & 59,5   & +14\,\%      & 111\,Mo \\
+30 slices                                        & 59,5   & +14\,\%$^{\ddagger}$   & 111\,Mo \\
 30 images P6 sur GPU                             & --     & +0,74\,\%$^{\dagger}$ & 14,5\,Mo \\
 30 snapshots binaires \code{float32}             & 59,9   & +15\,\%      & 8,5\,Go \\
 30 snapshots q8 + RLE                            & 58,3   & +12\,\%      & 1,9\,Go \\
@@ -1389,7 +1405,10 @@ décision de déclenchement et d'arrêt seule       & --     & $<0{,}001\,\%$ & 
 \caption{Surcoût de chaque traitement par rapport à une exécution sans sortie, en L.
 Volumes binaires coordonnées comprises.
 $^{*}$~dont 88\,\% pour écrire le fichier des pics par nœud ; les analyses seules
-coûtent 2,5\,\%. $^{\dagger}$~coût des phases d'image rapporté au temps de calcul (section~\ref{sec:visu}).}
+coûtent 2,5\,\%. $^{\dagger}$~coût des phases d'image rapporté au temps de calcul 
+(section~\ref{sec:visu}). $^{\ddagger}$~temps total du processus ; en rapportant les
+phases de sortie au temps de calcul (tableau~\ref{tab:slices}), on obtient +1983\,\% et
++19\,\%. L'écart vient du calcul, plus rapide quand il y a des sorties.}
 \label{tab:surcout}
 \end{table}
 
@@ -1429,7 +1448,7 @@ de déclenchement doivent être fixés à l'avance, souvent à partir d'un run d
 données complètes ne sont pas conservées : avec l'arrêt anticipé, les réflexions sur les
 bords sont définitivement perdues. Enfin, le code in situ est plus difficile à écrire et
 à vérifier, surtout sur GPU : notre premier histogramme était correct mais 1800 fois
-plus lent que la version CPU, et une sonde mal placée mesurait presque zéro. Un bug dans
+plus lent que la version CPU. Un bug dans
 une analyse ad-hoc se corrige en relançant un script ; un bug dans une analyse in situ
 oblige à relancer la simulation.
 
@@ -1462,7 +1481,7 @@ Avec les hypothèses de la section~\ref{sec:scaling} (environ 295 GPU, 10\,400 p
         l'onde atteint des récepteurs choisis, quantifiés sur 8 bits et compressés par
         RLE (environ 11\,Go chacun au lieu de 76\,Go, avec le facteur 6,9 mesuré), ce qui
         ne change pas les conclusions de nos analyses (section~\ref{sec:compression}).
-  \item \textbf{Ne plus écrire de CSV} : notre écriture en texte plafonne à environ
+  \item \textbf{Ne plus écrire de CSV} : notre écriture en texte reste limitée à environ
         42\,Mo/s (section~\ref{sec:snapref}), alors qu'un snapshot CSV demanderait
         241\,Go/s à cette échelle (section~\ref{sec:scaling}).
   \item \textbf{Extraire les plans une seule fois} : calculer au début la liste des
@@ -1497,6 +1516,25 @@ pour un surcoût de quelques pour cent dès qu'on abandonne le CSV, et ce sont l
 options réalistes à l'échelle de milliards de nœuds. Le prix à payer est la flexibilité : tout ce qui n'a
 pas été prévu avant le lancement est perdu, et chaque erreur demande de relancer la
 simulation.
+
+% =====================================================================
+\section*{Utilisation d'outils d'IA}
+\addcontentsline{toc}{section}{Utilisation d'outils d'IA}
+% =====================================================================
+
+Nous avons utilisé des assistants d'IA générative (Claude, d'Anthropic, et Perplexity)
+pendant le projet :
+\begin{itemize}
+  \item \textbf{Code} : génération d'une partie du code C++/Kokkos (analyses in situ,
+        histogramme, sorties déclenchées) et des scripts Python de mesure et de
+        figures ; aide sur l'utilisation de Kokkos (mémoire unifiée,
+        \code{Kokkos::fence}, réductions), sur le débogage du code.
+  \item \textbf{Rapport} : reformulation de nos textes et aide à la fusion de nos trois parties en un seul rapport et relecture.
+\end{itemize}
+Toutes les mesures ont été lancées par nous sur notre machine, et les chiffres du
+rapport ont été vérifiés à partir des données brutes du dépôt
+(annexe~\ref{sec:annexe}). Nous avons relu et compris le texte rendus, et
+nous en assumons le contenu.
 
 \appendix
 % =====================================================================
