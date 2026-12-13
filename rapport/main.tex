@@ -296,23 +296,26 @@ Le débit très bas montre que la limite n'est pas le disque, mais la conversion
 nombre en texte (nous n'avons pas isolé cette étape). La copie GPU$\to$hôte, elle,
 pèse peu : 3,96\,s sur 1010\,s en L.
 
-\paragraph{Part due au format CSV.} Une partie du coût de cette référence vient du choix
-du CSV, et non du principe ad-hoc. En L, les mêmes 30 snapshots écrits en binaire
-(\code{float32}) prennent environ 9\,s d'écriture au lieu de 1010\,s, et le run complet
-dure 59,9\,s au lieu de 1060\,s (section~\ref{sec:compression}). Le gain annoncé de l'in
-situ face à cette référence mélange donc deux effets : le format texte, que l'on peut
-supprimer sans in situ, et la suppression des snapshots eux-mêmes. En binaire, l'ad-hoc
-a un temps total plus court que l'in situ GPU en L (59,9\,s contre 99,1\,s, sans
-l'analyse Python), mais nous n'avons pas mesuré la relecture et l'analyse Python des snapshots
-binaires : le facteur d'environ 21 entre ad-hoc CSV (2091\,s avec Python) et in situ
-(99\,s) est donc une borne haute. Même optimisé, l'ad-hoc garde un volume proportionnel
-au nombre de nœuds et demande de tout relire pour analyser ; ce volume est extrapolé à
-une grande simulation en section~\ref{sec:scaling}.
+\paragraph{Part due au format CSV.} Une partie de ce coût vient du choix du CSV, et non de
+l'approche ad-hoc elle-même. En taille L, les mêmes 30 snapshots écrits en binaire
+(\code{float32}) prennent environ 9\,s au lieu de 1010\,s. Le run complet dure alors
+59,9\,s au lieu de 1060\,s (section~\ref{sec:compression}).
 
-\paragraph{Précision des valeurs écrites.} Les valeurs du CSV sont écrites avec 6 chiffres
-significatifs (erreur relative jusqu'à environ $5\cdot10^{-6}$). Les statistiques
-calculées en Python sur ces fichiers ont donc une précision légèrement inférieure à
-celles calculées en in situ sur les valeurs en mémoire.
+Le gain de l'in situ mélange donc deux effets : l'abandon du format texte, que l'on peut
+obtenir sans in situ, et la suppression des snapshots eux-mêmes. En binaire, le run ad-hoc
+est même plus court que le run in situ en taille L (59,9\,s contre 99,1\,s), mais sans
+l'analyse Python. Nous n'avons pas mesuré la relecture et l'analyse de ces fichiers
+binaires. Le facteur d'environ 21 entre l'ad-hoc en CSV (2091\,s avec Python) et l'in situ
+(99\,s) est donc un maximum : face à un ad-hoc en binaire, le gain serait plus faible.
+
+L'ad-hoc garde de toute façon un volume proportionnel au nombre de nœuds, et il faut tout
+relire pour analyser. Nous extrapolons ce volume à une grande simulation en
+section~\ref{sec:scaling}.
+
+\paragraph{Précision des valeurs écrites.} Les valeurs du CSV sont écrites avec six chiffres
+significatifs, soit une erreur relative d'environ $5\cdot10^{-6}$ au plus. Les statistiques
+calculées en Python sur ces fichiers sont donc un peu moins précises que celles de l'in
+situ, qui utilise les valeurs en mémoire.
 
 
 % =====================================================================
@@ -394,8 +397,8 @@ M & 6,70 & 133,4  & 126,5  & 5,4\,Go  & 43\,Mo/s \\
 L & 52,1 & 1060,4 & 1010,4 & 41,8\,Go & 41\,Mo/s \\
 \bottomrule
 \end{tabular}
-\caption{Coût de 30 snapshots CSV sur GPU (médiane de 5 runs,
-\code{campagne\_gpu\_tp2\_final/fusion.csv}).}
+\caption{Coût de 30 snapshots CSV sur GPU (médiane de 5 runs). Source :
+\code{fusion.csv} de la campagne finale.}
 \label{tab:snapref}
 \end{table}
 
