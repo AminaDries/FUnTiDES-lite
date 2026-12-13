@@ -82,8 +82,7 @@ Dans le workflow ad-hoc de référence, écrire le champ complet en CSV coûte e
 le temps de calcul. Faire les mêmes analyses pendant la simulation divise le temps total
 par 21 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments, 64,5
 millions de nœuds), avec les mêmes résultats à l'arrondi près. L'in situ permet aussi
-d'analyser plus souvent que l'ad-hoc : avec des sorties tous les 50 pas, le maximum de la
-pression en un récepteur est sous-estimé de 14\,\% en moyenne.
+d'analyser plus souvent que l'ad-hoc : si l'on ne gardait le signal d'un récepteur que tous les 50 pas, comme le ferait une analyse sur des snapshots espacés, son maximum serait sous-estimé de 14\,\% en moyenne.
 Pour les sismogrammes, en revanche, l'in situ n'apporte rien de mesurable. Les
 traitements avancés réduisent encore le volume écrit : les slices le divisent par 377,
 la compression sur 8 bits avec RLE par 6,9 par rapport au binaire, les images par
@@ -695,8 +694,7 @@ notre intervalle de 50 pas. La courbe bleue est l'erreur moyenne, la courbe roug
 pire cas, qui dépend du pas où la première sortie tombe. Les trois erreurs restent
 négligeables jusqu'à 10 pas, augmentent nettement à partir de 25, et explosent à 100.
 
-\paragraph{Interprétation.} Avec notre intervalle de 50 pas, un maximum calculé en
-ad-hoc est sous-estimé de 14\,\% en moyenne et jusqu'à 41\,\% : le pic de l'onde dure
+\paragraph{Interprétation.} Si le signal d'un récepteur n'était gardé que tous les 50 pas, son maximum serait sous-estimé de 14\,\% en moyenne et jusqu'à 41\,\% : le pic de l'onde dure
 peu de temps et tombe le plus souvent entre deux sorties. L'énergie, qui est une somme,
 est moins sensible (3,5\,\%), parce que les erreurs se compensent en partie. À 100 pas
 (0,1\,s), l'échantillonnage est trop lent pour une ondelette de 5\,Hz, dont la période
@@ -1460,8 +1458,7 @@ nœuds : 35\,s en S, 2\,000\,s en L, puisque le volume ad-hoc suit $N^3$ alors q
 statistique fait toujours quelques centaines d'octets. Il devient indispensable
 dans deux cas : quand le volume à écrire dépasse ce que le système de fichiers peut
 absorber, comme pour la simulation de 19 milliards de nœuds, et quand l'analyse doit
-porter sur tous les pas de temps, puisque des sorties tous les 50 pas sous-estiment déjà
-le maximum en un récepteur de 14\,\% en moyenne (section~\ref{sec:granularite}).
+porter sur tous les pas de temps, puisque, avec un signal gardé tous les 50 pas, le maximum en un récepteur serait sous-estimé de 14\,\% en moyenne (section~\ref{sec:granularite}).
 
 \subsection{Flexibilité : ce que l'in situ fait perdre et gagner}
 
@@ -1536,8 +1533,7 @@ Le traitement in situ est utile quand les données brutes sont beaucoup plus
 volumineuses que ce qu'on veut en retenir. Dans notre simulation, écrire le champ
 complet coûte environ 95\,\% du temps total ; faire les mêmes analyses en in situ divise le temps
 par 21 sur le plus grand maillage, avec les mêmes résultats, et permet d'analyser plus
-souvent, là où des sorties tous les 50 pas sous-estiment de 14\,\% en moyenne le maximum
-en un récepteur. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
+souvent, là où un signal gardé tous les 50 pas ferait sous-estimer de 14\,\% en moyenne le maximum en un récepteur. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
 compression et les sorties pilotées par la simulation réduisent encore le volume écrit,
 pour un surcoût de quelques pour cent dès qu'on abandonne le CSV, et ce sont les seules
 options réalistes à l'échelle de milliards de nœuds. Le prix à payer est la flexibilité : tout ce qui n'a
