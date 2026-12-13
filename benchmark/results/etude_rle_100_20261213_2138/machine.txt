@@ -1,0 +1,4 @@
+date : 2026-12-13 21:38
+commit : ffb62c600c9792e76aa49d4f88109273ad40dd29 (correction-snapshots-compression)
+GPU : NVIDIA GeForce RTX 5050 Laptop GPU, 8151 MiB, 595.112.07
+taille : 100^3, timemax : 1.5, intervalle : 50
