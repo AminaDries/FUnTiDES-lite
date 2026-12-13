@@ -40,7 +40,6 @@ import time
 from matplotlib.ticker import NullFormatter
 
 # Récepteurs placés dans le domaine par défaut (2000 m), près de la source (1000, 1000, 1000)
-RECEIVERS = "1200,1000,1000\n1500,1000,1000\n1000,1600,1000\n"
 
 # Colonnes de metrics.csv converties en nombres
 COLONNES_NOMBRES = [
@@ -79,9 +78,9 @@ def lire_metrics(chemin):
 
 def chronometrer(cmd, env=None):
     """Lance une commande ; retourne la durée en secondes, ou None si elle échoue."""
-    debut = time.time()
+    debut = time.perf_counter()
     p = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    duree = time.time() - debut
+    duree = time.perf_counter() - debut
     if p.returncode != 0:
         print("  [!] échec :", " ".join(cmd))
         print("     ", (p.stderr or p.stdout)[-400:].strip())
@@ -110,7 +109,7 @@ def mesurer_visu(viz_dir, dossier_run, mode):
     return t_snap, t_sis, t_snap + t_sis
 
 
-def lancer(exe, ex, threads, mode, run, args, dossier_run, fichier_rcv):
+def lancer(exe, ex, threads, mode, run, args, dossier_run):
     """Une exécution du solveur. Retourne un dict de mesures."""
     shutil.rmtree(dossier_run, ignore_errors=True)
     os.makedirs(dossier_run)
@@ -134,9 +133,9 @@ def lancer(exe, ex, threads, mode, run, args, dossier_run, fichier_rcv):
     if threads:
         env["OMP_NUM_THREADS"] = str(threads)
 
-    debut = time.time()
+    debut = time.perf_counter()
     p = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    mur = time.time() - debut
+    mur = time.perf_counter() - debut
     if p.returncode != 0:
         print(p.stdout[-800:])
         print(p.stderr[-800:])
@@ -417,9 +416,6 @@ def main():
 
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
-    fichier_rcv = os.path.join(out, "receivers_in.csv")
-    with open(fichier_rcv, "w") as f:
-        f.write(RECEIVERS)
 
     liste_threads = args.threads or [None]
     lignes = []
@@ -435,7 +431,7 @@ def main():
                     etiquette = "chauffe" if chauffe else f"essai {run - args.warmup + 1}"
                     print(f"[{n}/{total_runs}] maillage {ex}³, threads={th or 'défaut'}, "
                           f"mode {mode}, {etiquette}", flush=True)
-                    mesure = lancer(exe, ex, th, mode, run + 1, args, dossier_run, fichier_rcv)
+                    mesure = lancer(exe, ex, th, mode, run + 1, args, dossier_run)
                     if not chauffe:
                         lignes.append(mesure)
     shutil.rmtree(dossier_run, ignore_errors=True)

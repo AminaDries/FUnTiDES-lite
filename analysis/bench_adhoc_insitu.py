@@ -43,7 +43,9 @@ ANALYSE = os.path.join(RACINE, "analysis")
 # memes recepteurs que benchmark/run_benchmark.py (TP1)
 RECEIVERS = "1200,1000,1000\n1500,1000,1000\n1000,1600,1000\n"
 
-MODES = ["sans", "adhoc", "adhoc_fsync", "insitu", "insitu_fsync", "insitu_host"]
+# adhoc_bin : reference ad-hoc optimisee (snapshots binaires float32, un seul script
+# Python qui relit chaque snapshot une fois) ; voir analysis/adhoc_bin_unepasse.py
+MODES = ["sans", "adhoc", "adhoc_fsync", "adhoc_bin", "insitu", "insitu_fsync", "insitu_host"]
 MODES_DEFAUT = ["sans", "adhoc", "adhoc_fsync", "insitu", "insitu_fsync"]
 
 # colonnes de metrics.csv recopiees dans runs.csv
@@ -52,8 +54,10 @@ COLONNES_METRICS = [
     "compute_time_s", "snapshot_write_time_s", "snapshot_sync_time_s",
     "snapshot_count", "snapshot_bytes", "max_rss_kb", "seismo_write_time_s",
     "insitu_stats_s", "insitu_hist_s", "insitu_vel_s", "insitu_write_s", "snapshot_copy_s", "insitu_copy_s",
+    "total_time_s",
 ]
-COLONNES_PY = ["py_stats_s", "py_hist_s", "py_vel_s", "py_total_s"]
+COLONNES_PY = ["py_stats_s", "py_hist_s", "py_vel_s", "py_total_s",
+               "py_read_s", "py_analysis_s", "py_vitesse_m_s"]
 COLONNES = (["config", "ex", "mode", "run", "wall_s", "initial_s", "kernel_s",
              "output_s", "total_exe_s", "insitu_bytes", "lecture", "moved_bytes"]
             + COLONNES_METRICS + COLONNES_PY)
@@ -98,7 +102,16 @@ def infos_machine(args, dossier_sortie):
         "hist_bound": args.hist_bound,
         "executable": os.path.abspath(args.exe),
     }
-    cache = os.path.join(args.build_dir, "CMakeCache.txt")
+    # build de l'executable reellement lance : on remonte depuis --exe jusqu'au
+    # premier dossier qui contient un CMakeCache.txt (sauf si --build-dir est donne)
+    build_dir = args.build_dir
+    if not build_dir:
+        d = os.path.dirname(os.path.abspath(args.exe))
+        while d != os.path.dirname(d) and not os.path.isfile(os.path.join(d, "CMakeCache.txt")):
+            d = os.path.dirname(d)
+        build_dir = d
+    meta["dossier_build"] = build_dir
+    cache = os.path.join(build_dir, "CMakeCache.txt")
     options = {}
     if os.path.isfile(cache):
         cles = ("CMAKE_BUILD_TYPE", "CMAKE_CXX_FLAGS", "CMAKE_CXX_FLAGS_RELEASE",
@@ -178,6 +191,8 @@ def une_execution(args, ex, label, mode, run, dossier, fichier_rcv, froid):
     if mode.startswith("adhoc"):
         cmd += ["--snapshots", "--snap-interval", str(args.snap_interval),
                 "--snap-folder", snaps]
+    if mode == "adhoc_bin":
+        cmd += ["--snap-format", "bin"]
     if mode.startswith("insitu"):
         cmd += ["--insitu-stats", "--insitu-hist", "--insitu-vel",
                 "--insitu-interval", str(args.insitu_interval),
@@ -218,7 +233,19 @@ def une_execution(args, ex, label, mode, run, dossier, fichier_rcv, froid):
         if froid:
             froid = vider_cache()
         ligne["lecture"] = "froid" if froid else "chaud"
-        if not args.no_python:
+        if not args.no_python and mode == "adhoc_bin":
+            env_py = dict(env, MPLBACKEND="Agg")
+            t_py = chrono([sys.executable, os.path.join(ANALYSE, "adhoc_bin_unepasse.py"),
+                           snaps, "--borne", str(args.hist_bound),
+                           "--bins", str(args.hist_bins), "--out-dir", rep], env_py)
+            ligne["py_total_s"] = t_py
+            bilan = os.path.join(rep, "bilan_bin.json")
+            if os.path.isfile(bilan):
+                with open(bilan) as fb:
+                    b = json.load(fb)
+                ligne.update(py_read_s=b["read_s"], py_analysis_s=b["analysis_s"],
+                             py_vitesse_m_s=b["vitesse_m_s"])
+        elif not args.no_python:
             env_py = dict(env, MPLBACKEND="Agg")
             t_stats = chrono([sys.executable, os.path.join(ANALYSE, "stats_adhoc.py"), snaps,
                               "--out", os.path.join(rep, "stats_adhoc.csv")], env_py)
@@ -263,6 +290,7 @@ def ecrire_resume(toutes, meta, chemin):
         ("insitu_stats_s", "in-situ stats (s)"), ("insitu_hist_s", "in-situ hist (s)"),
         ("insitu_vel_s", "in-situ vitesse (s)"), ("insitu_write_s", "ecriture in-situ (s)"), ("snapshot_copy_s", "copie GPU->hote snapshots (s)"), ("insitu_copy_s", "copie GPU->hote in-situ (s)"),
         ("py_total_s", "Python ad-hoc (s)"),
+        ("py_read_s", "dont lecture (s)"), ("py_analysis_s", "dont analyses (s)"),
     ]
     texte = "# Resume des mesures\n\n"
     texte += (f"- machine : {meta['machine']} ({meta['cpu']}, {meta['nproc']} threads logiques, "
@@ -308,7 +336,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", required=True, help="executable semproxy")
-    ap.add_argument("--build-dir", default="build-kokkos", help="dossier de build (options)")
+    ap.add_argument("--build-dir", default=None,
+                    help="dossier de build (defaut : celui de --exe)")
     ap.add_argument("--config", nargs="+", default=["S=50"],
                     help="configurations NOM=nb_elements_par_cote (ex : S=50 M=100)")
     ap.add_argument("--modes", nargs="+", default=MODES_DEFAUT, choices=MODES,

@@ -44,6 +44,8 @@ def main():
     ap.add_argument("--delai", type=float, default=0.3)
     ap.add_argument("--receivers", default="analysis/receivers_line.txt")
     ap.add_argument("--seuils", type=float, nargs="+", default=SEUILS)
+    ap.add_argument("--dref", type=float, default=0.0,
+                    help="seuil corrige en 1/d : seuil * dref / distance (0 = seuil absolu)")
     ap.add_argument("--out", default="benchmark/results/tp3_seuils")
     a = ap.parse_args()
     exe, rec, out = (os.path.abspath(x) for x in (a.exe, a.receivers, a.out))
@@ -71,7 +73,8 @@ def main():
         print(f"seuil {seuil:g}", flush=True)
         lancer(base + ["--seismo-dir", d, "--metrics-file", os.path.join(d, "metrics.csv"),
                        "--trigger-threshold", str(seuil), "--trigger-folder", os.path.join(d, "trig"),
-                       "--stop-after-receivers", str(a.delai), "--stop-threshold", str(seuil)], d)
+                       "--stop-after-receivers", str(a.delai), "--stop-threshold", str(seuil),
+                       "--threshold-dref", str(a.dref)], d)
         with open(os.path.join(d, "trig", "triggers.csv")) as f:
             tr = list(csv.DictReader(f))
         for x in os.listdir(os.path.join(d, "trig")):
@@ -115,7 +118,9 @@ def main():
             w.writerows(rows)
 
     with open(os.path.join(out, "resume_seuils.md"), "w") as f:
-        f.write(f"# Choix du seuil, maillage {n}^3, delai d'arret {a.delai} s\n\n")
+        f.write(f"# Choix du seuil, maillage {n}^3, delai d'arret {a.delai} s, "
+                + (f"seuil corrige en 1/d (dref = {a.dref:g} m)" if a.dref > 0 else "seuil absolu")
+                + "\n\n")
         f.write("Pic de |p| aux recepteurs (reference) : "
                 + ", ".join(f"{d:.0f} m : {x:.4f}" for d, x in zip(dist, pic)) + "\n\n")
         f.write("| seuil | recepteurs declenches | arret | pas calcules | avance sur le pic (s) | "

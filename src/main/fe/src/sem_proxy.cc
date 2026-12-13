@@ -35,6 +35,22 @@
 
 using namespace SourceAndReceiverUtils;
 
+namespace
+{
+// Debut du programme, pris a l'initialisation statique (avant main) avec une
+// horloge monotone : sert au temps total ecrit dans metrics.csv.
+const auto kProgramStart = std::chrono::steady_clock::now();
+
+// Indice de maille contenant la coordonnee c (domaine [0, L], n mailles).
+// Un point sur la face maximale (c == L) donnerait n : on le ramene dans
+// [0, n-1] pour ne pas sortir du maillage.
+int cellIndex(float c, int n, float L)
+{
+  const int i = static_cast<int>(std::floor((c * n) / L));
+  return std::min(std::max(i, 0), n - 1);
+}
+}  // namespace
+
 SEMproxy::SEMproxy(const SemProxyOptions& opt)
 {
   const int order = opt.order;
@@ -244,6 +260,17 @@ void SEMproxy::run()
   const int stopDelaySteps =
       static_cast<int>(std::lround(opt_.stop_after_receivers / dt_));
   std::vector<int> arrivalStep(stopOn ? nb_receivers_ : 0, -1);
+  // Facteur de seuil par recepteur : 1 (seuil absolu), ou dref / d pour suivre la
+  // decroissance de l'amplitude en 1/d (--threshold-dref).
+  std::vector<double> thrScale(nb_receivers_, 1.0);
+  if (opt_.threshold_dref > 0)
+    for (int r = 0; r < nb_receivers_; r++)
+    {
+      double d2 = 0.0;
+      for (int k = 0; k < 3; k++)
+        d2 += (rcv_coords_[r][k] - src_coord_[k]) * (rcv_coords_[r][k] - src_coord_[k]);
+      thrScale[r] = opt_.threshold_dref / std::max(std::sqrt(d2), 1.0);
+    }
   int nbArrived = 0;
   int lastArrival = -1;  // pas ou le dernier recepteur a ete atteint
   planned_steps_ = num_sample_;
@@ -318,7 +345,8 @@ void SEMproxy::run()
       bool declenche = false;
       for (int r = 0; r < nb_receivers_; r++)
         if (triggerStep[r] < 0 &&
-            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.trigger_threshold)
+            std::fabs(pnAtReceiver(r, indexTimeSample)) >
+                opt_.trigger_threshold * thrScale[r])
         {
           triggerStep[r] = indexTimeSample;
           declenche = true;
@@ -508,7 +536,8 @@ void SEMproxy::run()
       const auto startStop = std::chrono::steady_clock::now();
       for (int r = 0; r < nb_receivers_; r++)
         if (arrivalStep[r] < 0 &&
-            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.stop_threshold)
+            std::fabs(pnAtReceiver(r, indexTimeSample)) >
+                opt_.stop_threshold * thrScale[r])
         {
           arrivalStep[r] = indexTimeSample;
           if (++nbArrived == nb_receivers_) lastArrival = indexTimeSample;
@@ -706,21 +735,25 @@ void SEMproxy::run()
     // Persistance (annexe, section 3) : l'ecriture ci-dessus s'arrete quand les
     // donnees sont dans le cache du systeme ; fsync attend qu'elles soient sur
     // le disque. On chronometre fsync a part : persistance = ecriture + fsync.
-    const auto startSync = std::chrono::steady_clock::now();
-    for (const char* nom : {"/seismos.csv", "/receivers.csv"})
+    // Seulement avec --fsync : un run sans option ne force pas l'ecriture disque.
+    if (opt_.fsync_snapshots)
     {
-      const int fd = ::open((seismo_dir_ + nom).c_str(), O_RDONLY);
-      if (fd >= 0)
+      const auto startSync = std::chrono::steady_clock::now();
+      for (const char* nom : {"/seismos.csv", "/receivers.csv"})
       {
-        ::fsync(fd);
-        ::close(fd);
+        const int fd = ::open((seismo_dir_ + nom).c_str(), O_RDONLY);
+        if (fd >= 0)
+        {
+          ::fsync(fd);
+          ::close(fd);
+        }
       }
+      seismo_fsync_s_ = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - startSync)
+                            .count();
+      std::cout << "---- Seismo fsync time   : " << seismo_fsync_s_
+                << " seconds." << std::endl;
     }
-    seismo_fsync_s_ = std::chrono::duration<double>(
-                          std::chrono::steady_clock::now() - startSync)
-                          .count();
-    std::cout << "---- Seismo fsync time   : " << seismo_fsync_s_ << " seconds."
-              << std::endl;
   }
 
   float kerneltime_ms = time_point_cast<microseconds>(totalComputeTime)
@@ -1419,7 +1452,7 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
             "planned_steps,stop_check_time_s,"
             "slice_image,image_format,image_norm,image_width,image_height,"
             "image_init_s,image_extract_s,image_write_s,image_fsync_s,"
-            "image_count,image_bytes,image_mode,image_copy_s\n";
+            "image_count,image_bytes,image_mode,image_copy_s,total_time_s,threshold_dref\n";
   }
   file << std::setprecision(9) << opt_.ex << ',' << opt_.ey << ',' << opt_.ez
        << ',' << opt_.order << ',' << m_mesh->getNumberOfNodes() << ','
@@ -1451,8 +1484,11 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
        << opt_.image_norm << ',' << img_w_ << ',' << img_h_ << ','
        << image_init_s_ << ',' << image_extract_s_ << ',' << image_write_s_
        << ',' << image_fsync_s_ << ',' << image_count_ << ',' << image_bytes_
-       << ',' << opt_.image_mode << ',' << image_copy_s_
-       << '\n';
+       << ',' << opt_.image_mode << ',' << image_copy_s_ << ','
+       << std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                        kProgramStart)
+              .count()
+       << ',' << opt_.threshold_dref << '\n';
 }
 
 // Initialize arrays
@@ -1492,9 +1528,9 @@ void SEMproxy::init_source()
 
   // Get source element index
 
-  int source_index = floor((src_coord_[0] * ex) / lx) +
-                     floor((src_coord_[1] * ey) / ly) * ex +
-                     floor((src_coord_[2] * ez) / lz) * ey * ex;
+  int source_index = cellIndex(src_coord_[0], ex, lx) +
+                     cellIndex(src_coord_[1], ey, ly) * ex +
+                     cellIndex(src_coord_[2], ez, lz) * ey * ex;
 
   for (int i = 0; i < 1; i++)
   {
@@ -1560,9 +1596,9 @@ void SEMproxy::init_source()
   {
     const std::array<float, 3>& rc = rcv_coords_[r];
 
-    int receiver_index = floor((rc[0] * ex) / lx) +
-                         floor((rc[1] * ey) / ly) * ex +
-                         floor((rc[2] * ez) / lz) * ey * ex;
+    int receiver_index = cellIndex(rc[0], ex, lx) +
+                         cellIndex(rc[1], ey, ly) * ex +
+                         cellIndex(rc[2], ez, lz) * ey * ex;
     rhsElementRcv[r] = receiver_index;
 
     float cornerCoordsRcv[8][3];
