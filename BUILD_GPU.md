@@ -11,8 +11,8 @@ mesuré.
 | | |
 |---|---|
 | CPU | 13th Gen Intel Core i7-13650HX (20 threads logiques) |
-| GPU | NVIDIA GeForce RTX 5050 Laptop GPU, 8151 Mio, pilote 595.99.02 |
-| CUDA | 13.4 (`nvcc` V13.4.92, `/usr/local/cuda/bin/nvcc`) |
+| GPU | NVIDIA GeForce RTX 5050 Laptop GPU, 8151 Mio, pilote 595.112.07 depuis le 13/12/2026 (595.99.02 avant) |
+| CUDA | 13.5 (`nvcc` V13.5.37) depuis le 13/12/2026 ; 13.4 (V13.4.92) pour les campagnes antérieures |
 | RAM | 31 Gio |
 | OS | Ubuntu 24.04.5 LTS (natif, pas de WSL) |
 | Système de fichiers des mesures | ext4, disque local (`/dev/mapper/ubuntu--vg-ubuntu--lv`) |

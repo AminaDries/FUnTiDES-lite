@@ -82,8 +82,10 @@ Dans le workflow ad-hoc de référence, écrire le champ complet en CSV coûte e
 le temps de calcul. Faire les mêmes analyses pendant la simulation divise le temps total
 par 21 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments, 64,5
 millions de nœuds), avec les mêmes résultats à l'arrondi près. L'in situ permet aussi
-d'analyser plus souvent que l'ad-hoc : avec des sorties tous les 50 pas, le maximum de la
-pression en un récepteur est sous-estimé de 14\,\% en moyenne.
+d'analyser chaque pas de temps, alors que l'ad-hoc ne voit le champ qu'aux pas
+sauvegardés : un signal dont on ne garde qu'un pas sur 50 voit son maximum sous-estimé
+de 14\,\% en moyenne (sismogrammes sous-échantillonnés exprès ; nos sismogrammes
+ad-hoc, écrits à chaque pas, n'ont pas ce défaut).
 Pour les sismogrammes, en revanche, l'in situ n'apporte rien de mesurable. Les
 traitements avancés réduisent encore le volume écrit : les slices le divisent par 377,
 la compression sur 8 bits avec RLE par 6,9 par rapport au binaire, les images par
@@ -208,9 +210,13 @@ sans barrière, on mesurerait le lancement du calcul et non son exécution. Un
 \paragraph{Copie GPU$\to$hôte.} Avec la mémoire unifiée, il n'y a pas de copie
 explicite : les pages migrent quand le CPU les lit. Pour mesurer ce coût à part, nous
 faisons, juste avant chaque écriture ou analyse sur l'hôte, une lecture chronométrée de
-tout le champ, qui force la migration. Le temps d'écriture qui suit ne contient alors
-plus la copie. Le retour des pages vers le GPU, lui, apparaît dans le temps de calcul du
-pas suivant.
+tout le champ, qui force la migration. Dans notre code, cette sonde et le \code{fsync}
+sont appelés à l'intérieur de la fonction d'écriture : le chronomètre d'écriture les
+contient. Dans nos tableaux et nos figures, nous les retirons du temps d'écriture pour
+avoir des phases disjointes (calcul, copie, écriture, \code{fsync}) qu'on peut additionner.
+Le retour des pages vers le GPU, lui, apparaît dans le temps de calcul du pas suivant.
+Le temps total est pris dans l'application avec la même horloge monotone, du lancement
+à la fin du programme (colonne \code{total\_time\_s}).
 
 \paragraph{Cache d'écriture et de lecture.} Un \code{write} ne fait que copier les
 données dans le cache du système, qui les écrira sur le disque plus tard. Nous mesurons
@@ -226,7 +232,8 @@ Chaque configuration est lancée une fois sans mesure (chauffe), puis cinq fois.
 donnons la médiane, avec le minimum et le maximum quand ils sont utiles. Le temps de
 calcul est très stable : l'écart entre minimum et maximum est inférieur à 1\,\% sur
 toutes nos campagnes GPU. Les temps d'écriture varient davantage, parce qu'ils dépendent
-de l'état du cache : au TP1, l'écriture des snapshots en M allait de 180 à 277\,s. Les
+de l'état du cache : en M, l'écriture des 30 snapshots va de 125,9 à 129,6\,s
+(3\,\%) dans la campagne finale. Les
 analyses Python en L n'ont été lancées qu'une fois, à cause de leur durée (17 minutes).
 
 \subsection{Référence ad-hoc}
@@ -236,70 +243,25 @@ CSV par snapshot (\code{x,y,z,pressure} pour chaque nœud), et les sismogrammes 
 de la simulation (\code{seismos.csv}). La pression aux récepteurs est interpolée à partir
 des 27 nœuds de l'élément qui les contient. Des scripts Python
 (\code{visualisation/}) affichent une coupe du champ et les sismogrammes. Nous avons
-choisi le CSV parce qu'il est lisible et se charge directement avec NumPy ; ce choix a un
-coût, mesuré ci-dessous.
+choisi le CSV parce qu'il est lisible et se charge directement avec NumPy. Ce choix a
+deux défauts : il est lent (section~\ref{sec:snapref}), et il écrit la pression avec
+6 chiffres significatifs, soit une erreur relative jusqu'à $5 \times 10^{-6}$, alors
+qu'un \code{float} en porte environ 7. Les sismogrammes, eux, sont écrits avec
+9 chiffres. Nous tenons compte de cette erreur quand nous comparons l'ad-hoc et l'in
+situ.
 
-\begin{table}[H]
-\centering
-\begin{tabular}{lrrrrr}
-\toprule
-Config. & Calcul (s) & Écriture (s) & Part des E/S & Volume & Débit \\
-\midrule
-M & 6,2  & 267  & 98\,\% & 5,4\,Go  & 20\,Mo/s \\
-L & 51,5 & 1315 & 96\,\% & 41,8\,Go & 32\,Mo/s \\
-\bottomrule
-\end{tabular}
-\caption{Référence ad-hoc : coût des 30 snapshots CSV (médiane de 3 runs, mesure du
-TP1).}
-\label{tab:ref}
-\end{table}
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.62\linewidth]{temps.png}
-\caption{Temps de calcul et temps d'écriture des snapshots, par maillage (échelle
-logarithmique).}
-\label{fig:tp1temps}
-\end{figure}
-
-\paragraph{Lecture de la figure~\ref{fig:tp1temps}.} Pour chaque maillage, la barre de
-gauche est le temps de calcul sans snapshots ; la barre de droite empile le calcul avec
-snapshots (bleu clair) et l'écriture (rouge). L'axe vertical est logarithmique : une
-graduation correspond à un facteur 10. La partie bleu clair est à peine visible : en
-$200^3$, la simulation calcule pendant 50\,s et écrit pendant 1315\,s. Les barres
-d'erreur (minimum et maximum) sont invisibles pour le calcul et grandes pour l'écriture
-en $100^3$ : l'écriture est la partie instable.
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=0.85\linewidth]{volume_debit.png}
-\caption{Volume total des snapshots et débit d'écriture obtenu.}
-\label{fig:tp1vol}
-\end{figure}
-
-\paragraph{Lecture de la figure~\ref{fig:tp1vol}.} À gauche, le volume des 30 snapshots
-passe de 5,4 à 41,8\,Go quand le nombre de nœuds est multiplié par 8 : il suit le nombre
-de nœuds, donc $N^3$. Sur les trois tailles, nous mesurons 716\,Mo, 5,4\,Go et 41,8\,Go,
-soit des facteurs 7,5 et 7,7 (proches de 8, l'écart venant de la longueur variable des
-nombres écrits en texte). À droite, le débit reste entre 20 et 32\,Mo/s, alors que le
-disque écrit à plus de 1\,Go/s.
-
-\paragraph{Ce que montre la référence.} Les entrées/sorties représentent 96 à 98\,\% du
-temps total : dans ce workflow, ce n'est pas le calcul qui coûte, ce sont les sorties.
-Le débit très bas montre que la limite n'est pas le disque, mais la conversion de chaque
-nombre en texte, à laquelle s'ajoute la migration du champ vers le CPU. Notre workflow
+\paragraph{Mesures du TP1 écartées.} Nos premières mesures (TP1) ont été prises avant
+d'ajouter les \code{Kokkos::fence()} et l'horloge monotone (commits \code{5753f97} et
+\code{b061fcd}) : le chronomètre de calcul s'arrêtait avant la fin du travail du GPU, et
+ce temps se reportait sur l'écriture. Elles couvraient aussi seulement M et L, avec
+3 runs sans chauffe. Nous ne les utilisons donc pas. \textbf{La seule référence ad-hoc de ce rapport est la campagne finale} (S, M et L, 5 runs après une chauffe), présentée en
+section~\ref{sec:snapref}. Elle montre que l'écriture représente environ 95\,\% du temps
+total, avec un débit d'environ 42\,Mo/s, alors que le disque écrit à plus de 1\,Go/s : la
+limite est la conversion de chaque nombre en texte, pas le disque. Notre workflow
 ad-hoc n'est donc pas le meilleur possible : en binaire (\code{float32}), les mêmes
-30 snapshots font 8,5\,Go et s'écrivent en 60\,s au lieu de 1061\,s en L
+30 snapshots font 8,5\,Go et s'écrivent en 60\,s au lieu de 1060\,s en L
 (section~\ref{sec:compression}). Même optimisé, il garde un volume proportionnel au
-nombre de nœuds et demande de tout relire pour analyser. Ce volume est extrapolé à une
-grande simulation en section~\ref{sec:scaling}.
-
-\paragraph{Mesures refaites dans la campagne finale.} Ces mesures du TP1 (3 runs) ont été
-refaites avec 5 runs lors de la campagne finale sur GPU
-(section~\ref{sec:snapref}). L'écriture y est plus rapide (1010,4\,s contre 1315\,s en
-L, 41 au lieu de 32\,Mo/s), mais la conclusion est la même : les entrées/sorties
-représentent environ 95\,\% du temps total. Toutes les comparaisons qui suivent
-utilisent cette campagne finale.
+nombre de nœuds et demande de tout relire pour analyser.
 
 
 % =====================================================================
@@ -376,13 +338,14 @@ snapshots pour une durée simulée de 1,5\,s.
 \toprule
 Taille & Sans sortie (s) & Avec snapshots (s) & Écriture (s) & Volume & Débit \\
 \midrule
-S & 0,83 & 18,5   & 16,3   & 716\,Mo  & 44\,Mo/s \\
-M & 6,70 & 133,4  & 126,5  & 5,4\,Go  & 43\,Mo/s \\
-L & 52,1 & 1060,4 & 1010,4 & 41,8\,Go & 41\,Mo/s \\
+S & 0,83 & 18,5 [17,2 ; 18,5]       & 16,2   & 716\,Mo  & 44\,Mo/s \\
+M & 6,70 & 133,4 [133,4 ; 136,7]    & 126,0  & 5,4\,Go  & 43\,Mo/s \\
+L & 52,1 & 1060,4 [1060,0 ; 1063,4] & 1006,4 & 41,8\,Go & 42\,Mo/s \\
 \bottomrule
 \end{tabular}
-\caption{Coût de 30 snapshots CSV sur GPU (médiane de 5 runs,
-\code{campagne\_gpu\_tp2\_final/fusion.csv}).}
+\caption{Coût de 30 snapshots CSV sur GPU (médiane de 5 runs, entre crochets minimum
+et maximum ; \code{campagne\_gpu\_tp2\_final/fusion.csv}). L'écriture ne compte ni la
+copie GPU$\to$hôte ni le \code{fsync}.}
 \label{tab:snapref}
 \end{table}
 
@@ -519,7 +482,7 @@ nœud, soit 258\,Mo en L).}
 
 En taille L, le calcul ne représente que 2\,\% du temps du workflow ad-hoc, soit 49\,s
 sur 2091\,s. Comme le montre la figure~\ref{fig:repL}, le reste du temps est consacré à
-l'écriture des snapshots (1010\,s), puis à leur traitement par Python (1031\,s). Les
+l'écriture des snapshots (1006\,s), puis à leur traitement par Python (1031\,s). Les
 scripts doivent en effet relire environ 42\,Go de fichiers CSV. Le calcul sur GPU étant
 rapide, les entrées/sorties deviennent le principal coût du workflow. L'approche in situ
 permet de limiter ce coût en réalisant les analyses pendant la simulation.
@@ -628,10 +591,11 @@ diffèrent de moins de $10^{-6}$. Cet écart provient de l'arrondi des valeurs �
 chiffres dans les fichiers CSV. Ces résultats étant issus d'une seule exécution du cas
 $20^3$, ils permettent d'observer une tendance, mais ne peuvent pas être généralisés.
 
-\paragraph{Sur les sismogrammes.} Pour mesurer cet effet sur notre configuration M et
-sur plusieurs points du domaine, nous sommes partis de sismogrammes enregistrés à chaque
-pas (7 récepteurs, M), que nous avons sous-échantillonnés tous les $k$ pas, comme le
-ferait une analyse sur des snapshots espacés (\code{analysis/granularite.py}).
+\paragraph{Sur un signal ponctuel.} Nos sismogrammes ad-hoc sont écrits à chaque pas :
+ils ne sont pas concernés par ce problème. Nous les utilisons ici comme un signal connu
+à chaque pas, en M et en 7 points du domaine, que nous sous-échantillonnons exprès tous
+les $k$ pas pour imiter une analyse qui ne verrait le champ qu'aux instants des
+snapshots (\code{analysis/granularite.py}).
 
 \begin{table}[H]
 \centering
@@ -668,8 +632,9 @@ notre intervalle de 50 pas. La courbe bleue est l'erreur moyenne, la courbe roug
 pire cas, qui dépend du pas où la première sortie tombe. Les trois erreurs restent
 négligeables jusqu'à 10 pas, augmentent nettement à partir de 25, et explosent à 100.
 
-\paragraph{Interprétation.} Avec notre intervalle de 50 pas, un maximum calculé en
-ad-hoc est sous-estimé de 14\,\% en moyenne et jusqu'à 41\,\% : le pic de l'onde dure
+\paragraph{Interprétation.} Avec notre intervalle de 50 pas, un maximum calculé
+seulement aux instants des snapshots est sous-estimé de 14\,\% en moyenne et jusqu'à
+41\,\% : le pic de l'onde dure
 peu de temps et tombe le plus souvent entre deux sorties. L'énergie, qui est une somme,
 est moins sensible (3,5\,\%), parce que les erreurs se compensent en partie. À 100 pas
 (0,1\,s), l'échantillonnage est trop lent pour une ondelette de 5\,Hz, dont la période
@@ -723,7 +688,7 @@ slices) divisé par le temps de calcul sans sortie (0,54\,s, 6,31\,s et 51,08\,s
 [51,03 ; 51,09]. Les snapshots sont écrits sans fsync ; avec fsync, leur écriture
 n'augmente que de 0,4\,\% à 1,5\,\% (mode \code{adhoc\_fsync}, même campagne), car leurs
 fichiers ne tiennent pas en mémoire et partent déjà sur le disque. Ces mesures viennent de la campagne des slices,
-distincte de celle du tableau~\ref{tab:snapref} (1010,4\,s d'écriture en L, soit 0,2\,\%
+distincte de celle du tableau~\ref{tab:snapref} (1006,4\,s d'écriture en L, soit 0,6\,\%
 d'écart).}
 \label{tab:slices}
 \end{table}
@@ -1433,8 +1398,9 @@ nœuds : 35\,s en S, 2\,000\,s en L, puisque le volume ad-hoc suit $N^3$ alors q
 statistique fait toujours quelques centaines d'octets. Il devient indispensable
 dans deux cas : quand le volume à écrire dépasse ce que le système de fichiers peut
 absorber, comme pour la simulation de 19 milliards de nœuds, et quand l'analyse doit
-porter sur tous les pas de temps, puisque des sorties tous les 50 pas sous-estiment déjà
-le maximum en un récepteur de 14\,\% en moyenne (section~\ref{sec:granularite}).
+porter sur tous les pas de temps : une analyse limitée aux pas sauvegardés (un sur 50)
+sous-estime déjà de 14\,\% en moyenne le maximum d'un signal ponctuel
+(section~\ref{sec:granularite}).
 
 \subsection{Flexibilité : ce que l'in situ fait perdre et gagner}
 
@@ -1509,8 +1475,8 @@ Le traitement in situ est utile quand les données brutes sont beaucoup plus
 volumineuses que ce qu'on veut en retenir. Dans notre simulation, écrire le champ
 complet coûte environ 95\,\% du temps total ; faire les mêmes analyses en in situ divise le temps
 par 21 sur le plus grand maillage, avec les mêmes résultats, et permet d'analyser plus
-souvent, là où des sorties tous les 50 pas sous-estiment de 14\,\% en moyenne le maximum
-en un récepteur. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
+souvent, là où une analyse limitée aux pas sauvegardés (un sur 50) sous-estime de
+14\,\% en moyenne le maximum d'un signal ponctuel. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
 compression et les sorties pilotées par la simulation réduisent encore le volume écrit,
 pour un surcoût de quelques pour cent dès qu'on abandonne le CSV, et ce sont les seules
 options réalistes à l'échelle de milliards de nœuds. Le prix à payer est la flexibilité : tout ce qui n'a

@@ -72,6 +72,10 @@ class SemProxyOptions
   // TP3 : arret anticipe DELAI s apres l'arrivee de l'onde au dernier recepteur
   double stop_after_receivers = 0.0;       // DELAI en secondes (0 = desactive)
   double stop_threshold = 0.01;            // seuil d'arrivee sur |p| au recepteur
+  // Seuil corrige de la decroissance en 1/d : si > 0, le seuil d'un recepteur a la
+  // distance d de la source vaut seuil * threshold_dref / d (le seuil donne est
+  // donc l'amplitude attendue a threshold_dref metres). 0 = seuil absolu.
+  double threshold_dref = 0.0;
   bool quiet = false;  
   bool insitu_sismos = false;                          // stats des sismos en flux ?
   std::string insitu_sismos_file = "insitu_sismos.csv"; // fichier de sortie
@@ -99,6 +103,8 @@ class SemProxyOptions
       throw std::runtime_error("stop-after-receivers must be >= 0");
     if (stop_threshold <= 0)
       throw std::runtime_error("stop-threshold must be > 0");
+    if (threshold_dref < 0)
+      throw std::runtime_error("threshold-dref must be >= 0");
     if (insitu_interval <= 0)                                          
       throw std::runtime_error("insitu-interval must be > 0"); 
         if (insitu_mode != "device" && insitu_mode != "host")
@@ -213,7 +219,7 @@ class SemProxyOptions
         cxxopts::value<bool>(o.insitu_vel))(
         "insitu-vel-file", "CSV file where per-node peaks are written",
         cxxopts::value<std::string>(o.insitu_vel_file))(
-        "fsync", "fsync each output file (snapshots and in-situ results)",
+        "fsync", "fsync each output file (snapshots, seismograms and in-situ results)",
         cxxopts::value<bool>(o.fsync_snapshots))(
         "insitu-sismos", "Compute seismogram statistics in-situ (streaming)",
         cxxopts::value<bool>(o.insitu_sismos))(
@@ -230,6 +236,8 @@ class SemProxyOptions
         "stop-after-receivers", "Stop the simulation this many seconds after the wave reached every receiver (0 = off)",
         cxxopts::value<double>(o.stop_after_receivers))(
         "stop-threshold", "Arrival threshold on |p| at a receiver for --stop-after-receivers",
-        cxxopts::value<double>(o.stop_threshold));
+        cxxopts::value<double>(o.stop_threshold))(
+        "threshold-dref", "Scale trigger/stop thresholds as threshold * dref / distance (1/d decay); 0 = absolute",
+        cxxopts::value<double>(o.threshold_dref));
       }
 };
