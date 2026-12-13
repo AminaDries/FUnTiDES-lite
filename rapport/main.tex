@@ -519,17 +519,18 @@ fichier des pics par nœud (46\,s pour 2\,Go).
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lrrr}
+\begin{tabular}{lrrrr}
 \toprule
-Taille & Analyses GPU (s) & Analyses hôte (s) & Rapport \\
+Taille & Analyses GPU (s) & Analyses hôte (s) & Rapport & Copie GPU$\to$hôte (s) \\
 \midrule
-S & 0,019 & 0,211  & $\times 11$ \\
-M & 0,167 & 1,665  & $\times 10$ \\
-L & 1,197 & 13,117 & $\times 11$ \\
+S & 0,019 & 0,211  & $\times 11$ & 0,064 \\
+M & 0,167 & 1,665  & $\times 10$ & 0,501 \\
+L & 1,197 & 13,117 & $\times 11$ & 3,958 \\
 \bottomrule
 \end{tabular}
-\caption{Les mêmes statistiques sur GPU ou sur l'hôte (56 octets contre 4 octets par
-nœud, soit 258\,Mo en L).}
+\caption{Les mêmes analyses sur GPU (56 octets de résultats) ou sur l'hôte (4 octets lus par
+nœud, soit 258\,Mo en L). La copie GPU$\to$hôte est chronométrée à part : elle n'est pas
+comprise dans les temps d'analyse. Médiane de 5 runs, 30 appels.}
 \label{tab:gpuhote}
 \end{table}
 
@@ -551,10 +552,13 @@ chaque nœud, alors que les statistiques et l'histogramme ne représentent que q
 kilo-octets. Il limite donc le gain sur le volume total, qui reste néanmoins proche de
 $\times 20$.
 
-Le calcul des statistiques sur GPU est 10 à 11 fois plus rapide que sur l'hôte, car la
-réduction Kokkos évite le transfert de l'ensemble du champ. Cet écart se réduit sur le
-workflow complet (112\,s contre 99\,s), les analyses représentant une faible part du
-temps total.
+Les analyses sont 10 à 11 fois plus rapides sur le GPU que sur l'hôte, mais ce facteur ne
+mesure pas le coût du transfert des données. Cette copie est chronométrée à part
+(tableau~\ref{tab:gpuhote}) : elle ne dure que 4,0\,s en taille L, soit environ 30\,\% du
+temps de calcul sur l'hôte. Le facteur compare en réalité deux façons de calculer : le GPU
+traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur le
+workflow complet, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
+pèsent peu dans le temps total.
 
 Ces résultats doivent néanmoins être interprétés avec prudence. Les workflows reposent
 sur deux langages différents, Python et C++, et nos mesures ne distinguent pas
