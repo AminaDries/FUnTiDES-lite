@@ -444,7 +444,7 @@ des bornes. L'histogramme décrit donc surtout les valeurs proches de zéro. Cel
 la comparaison, puisque l'ad-hoc et l'in situ utilisent les mêmes bornes, mais pour une
 étude physique il faudrait adapter les bornes à chaque taille. Enfin, pour estimer la vitesse du front, la
 simulation conserve pour chaque nœud le maximum de $|p|$ ainsi que le pas auquel il est
-atteint. L'ajustement est réalisé à la fin de la simulation.
+atteint. L'ajustement n'est pas fait dans la simulation : un script Python relit ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitesse n'est donc in situ qu'à moitié : les pics sont calculés pendant la simulation, mais la régression se fait après. Le temps de ce script n'est pas compté dans les temps in situ, et nous ne l'avons pas mesuré.
 
 \begin{table}[H]
 \centering
