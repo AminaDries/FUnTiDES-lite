@@ -81,7 +81,11 @@ propagation d'onde acoustique par éléments spectraux, exécutée sur GPU avec 
 Dans le workflow ad-hoc de référence, écrire le champ complet en CSV coûte environ 20 fois
 le temps de calcul. Faire les mêmes analyses pendant la simulation divise le temps total
 par 21 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments, 64,5
-millions de nœuds), avec les mêmes résultats à l'arrondi près. L'in situ permet aussi
+millions de nœuds), avec les mêmes résultats à l'arrondi près. Mais contre une
+référence ad-hoc équitable, en binaire et relue une seule fois, ce gain de temps
+disparaît (96\,s contre 99\,s) : il venait presque entièrement du format CSV. L'in situ
+garde un volume 4 fois plus petit, et serait environ 1,8 fois plus rapide sans le
+fichier des pics par nœud qu'il écrit encore en texte. L'in situ permet aussi
 d'analyser chaque pas de temps, alors que l'ad-hoc ne voit le champ qu'aux pas
 sauvegardés : un signal dont on ne garde qu'un pas sur 50 voit son maximum sous-estimé
 de 14\,\% en moyenne (sismogrammes sous-échantillonnés exprès ; nos sismogrammes
@@ -217,6 +221,46 @@ avoir des phases disjointes (calcul, copie, écriture, \code{fsync}) qu'on peut 
 Le retour des pages vers le GPU, lui, apparaît dans le temps de calcul du pas suivant.
 Le temps total est pris dans l'application avec la même horloge monotone, du lancement
 à la fin du programme (colonne \code{total\_time\_s}).
+
+\paragraph{Fréquence du GPU.} Sur notre portable, le temps de calcul n'est pas le même
+selon ce que fait le GPU entre deux pas : en M, il vaut 6,32\,s sans sortie et 5,25\,s
+avec des snapshots, alors que le calcul est identique. Pour en trouver la cause, nous
+avons alterné trois runs de chaque mode en enregistrant l'état du GPU toutes les 100\,ms
+(\code{benchmark/anomalie\_calcul.sh}, tableau~\ref{tab:frequence}).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+M, 3 runs par mode & Calcul (s) & Fréquence pendant le calcul & Température \\
+\midrule
+sans sortie            & 6,32 [6,27 ; 6,36] & 1687\,MHz [1665 ; 1725] & 48 à 52\,°C \\
+avec snapshots (CSV)   & 5,25 [5,25 ; 5,28] & 2002\,MHz [1995 ; 2040] & 48 à 52\,°C \\
+\bottomrule
+\end{tabular}
+\caption{Temps de calcul et état du GPU (médiane [min ; max]), runs alternés pour
+écarter un effet de l'ordre.}
+\label{tab:frequence}
+\end{table}
+
+Le rapport des temps (6,32/5,25 = 1,20) est celui des fréquences (2002/1687 = 1,19) :
+toute la différence vient de la fréquence. La température est la même dans les deux
+modes, et \code{nvidia-smi} indique que le GPU est bridé par sa \textbf{limite de
+puissance} pendant tout le calcul, jamais par la température. Sans sortie, le GPU calcule
+en continu et descend à environ 1500--1700\,MHz pour rester sous son plafond ; avec des
+snapshots, il calcule par rafales d'environ 0,2\,s, séparées par les écritures, et
+repart à chaque fois à pleine fréquence. Notre chronomètre mesure donc bien le calcul,
+mais à une fréquence qui dépend du reste du programme : sur ce portable, les temps de
+calcul de deux modes différents ne sont pas directement comparables, et nous comparons
+les workflows par leur temps total. Bloquer la fréquence (\code{nvidia-smi -lgc})
+supprimerait cet effet, au prix d'une nouvelle série de mesures.
+
+\paragraph{Des phases qui retombent sur le total.} Avec des phases disjointes, la somme
+du calcul, de l'écriture, de la copie et des analyses doit redonner le temps total, à
+l'initialisation près (création du maillage, démarrage de Kokkos). C'est le cas : sur la
+campagne de la section~\ref{sec:refbin}, il reste 0,17\,s en S, 0,28\,s en M et environ
+1\,s en L, quel que soit le mode. Seul l'ad-hoc binaire en L garde 1,3\,s de plus
+(2\,\% du total), que nous n'avons pas attribués.
 
 \paragraph{Cache d'écriture et de lecture.} Un \code{write} ne fait que copier les
 données dans le cache du système, qui les écrira sur le disque plus tard. Nous mesurons
@@ -548,6 +592,58 @@ nœuds ont une pression proche de zéro, et des millions de threads écrivaient 
 même case, ce que le GPU fait une opération à la fois. Remplir d'abord un histogramme
 par groupe de threads, en mémoire partagée, puis les additionner, a ramené ce temps à
 0,06\,s.
+
+\subsection{Contre une référence ad-hoc équitable : le binaire}
+\label{sec:refbin}
+
+Notre référence CSV est lente pour une raison de format : chaque nombre est converti
+en texte, et chacun des trois scripts relit tous les fichiers. Pour savoir quelle part
+du gain vient de l'in situ lui-même, nous avons mesuré le meilleur workflow ad-hoc que
+nous pouvions écrire : snapshots binaires (\code{float32}, coordonnées écrites une seule
+fois) et un seul script Python qui lit chaque snapshot une fois et fait les trois
+analyses pendant cette lecture (\code{analysis/adhoc\_bin\_unepasse.py}), avec la même
+régression de vitesse que l'in situ. Les modes « sans sortie », « ad-hoc binaire » et
+« in situ » ont été mesurés dans la même campagne (5 runs, CUDA 13.5).
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{Workflow complet (s)} & \multicolumn{3}{c}{Volume écrit} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Taille & Ad-hoc CSV & Ad-hoc binaire & In situ & CSV & Binaire & In situ \\
+\midrule
+S & 36,8 & 1,58 & 1,54 & 716\,Mo  & 136\,Mo  & 33\,Mo \\
+M & 261  & 12,4 & 12,5 & 5,4\,Go  & 1,07\,Go & 260\,Mo \\
+L & 2091 & 95,6 & 98,7 & 41,8\,Go & 8,5\,Go  & 2,06\,Go \\
+\bottomrule
+\end{tabular}
+\caption{Workflow complet (simulation et analyses), médiane de 5 runs ; l'écart entre
+minimum et maximum est inférieur à 2\,\% en M et en L, et atteint 14\,\% en S, où les
+temps sont très courts.
+Ad-hoc binaire = simulation + script Python en une passe. La colonne CSV vient de la
+campagne du tableau~\ref{tab:snap}.}
+\label{tab:refbin}
+\end{table}
+
+\paragraph{Ce que montre la référence binaire.} Passer du CSV au binaire divise le
+workflow ad-hoc par 21 à 23 : \textbf{presque tout le gain que nous attribuions à l'in
+situ venait du format}. Contre la référence binaire, l'in situ actuel n'est pas plus
+rapide (98,7\,s contre 95,6\,s en L) ; il écrit seulement 4 fois moins de données. La
+raison est que notre in situ écrit lui aussi un gros fichier : les pics de tous les
+nœuds, en texte (2\,Go et 45\,s en L), relus ensuite pour la vitesse. Sans ce fichier,
+l'in situ prendrait environ 53,6\,s en L (98,7\,s moins 45,1\,s d'écriture), soit un
+gain de 1,8 à 1,9 sur l'ad-hoc binaire en S, M et L, et quelques Ko de résultats.
+Les deux workflows trouvent la même vitesse (1461,5 et 1462\,m/s en L).
+
+Le script binaire montre aussi ce qui reste côté Python : en L, la lecture ne prend
+plus que 1,2\,s (fichiers encore dans le cache), et les analyses en NumPy 33\,s,
+surtout l'histogramme et la mise à jour des pics sur 64,5 millions de valeurs. Avec le
+CSV, c'était l'inverse : la relecture des 42\,Go dominait. Une partie de l'écart restant
+avec l'in situ tient donc au langage (NumPy séquentiel contre noyaux GPU) plus qu'au
+workflow.
 
 \subsection{Effet de la granularité temporelle}
 \label{sec:granularite}
@@ -1339,11 +1435,46 @@ s'arrête jamais. Un seuil trop bas déclenche sur de petites oscillations numé
 précèdent l'onde, et l'arrêt coupe la fin de l'onde directe. Entre les deux, le seuil
 biaise encore la vitesse apparente (1397\,m/s avec 0,01, 1167\,m/s avec 0,04), parce que
 l'amplitude diminue en $1/d$ et qu'un seuil fixe est franchi plus tard pour un récepteur
-lointain. Un bon choix est de 10 à 20\,\% du pic du récepteur le plus lointain, qu'on
-peut estimer par la décroissance en $1/d$ ou par un run d'essai ; un seuil relatif
-supprimerait le biais. Avec un bon seuil, l'arrêt fait perdre 21 à 29\,\% de l'énergie
-enregistrée, c'est-à-dire les réflexions sur les bords : c'est acceptable si seule
-l'onde directe nous intéresse.
+lointain. Avec un seuil absolu, un bon choix est de 10 à 20\,\% du pic du récepteur le
+plus lointain, qu'on peut estimer par un run d'essai. Ces résultats viennent d'une
+seule exécution par seuil : ce n'est pas un manque de répétitions, car les récepteurs
+atteints, le pas d'arrêt et les pertes ne dépendent pas du temps de calcul, et une
+nouvelle exécution donne exactement les mêmes valeurs.
+
+\paragraph{Un seuil qui suit la décroissance en $1/d$.} Puisque le biais vient de la
+décroissance de l'amplitude, nous avons ajouté une option qui multiplie le seuil de
+chaque récepteur par $d_{\text{ref}}/d$ (\code{--threshold-dref}) : le seuil donné est
+alors l'amplitude attendue à $d_{\text{ref}} = 200$\,m. Nous avons refait le même
+balayage en M (tableau~\ref{tab:seuils1d}).
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rcccrrr}
+\toprule
+ & \multicolumn{2}{c}{Seuil absolu} & \multicolumn{4}{c}{Seuil corrigé en $1/d$} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-7}
+Seuil & Récepteurs & Vitesse & Récepteurs & Vitesse & Pas & Onde directe perdue \\
+\midrule
+0,0001 & 7/7 & --          & 7/7 & 1501\,m/s & 833 & 5,3\,\% \\
+0,001  & 7/7 & --          & 7/7 & 1500\,m/s & 854 & 2,5\,\% \\
+0,01   & 7/7 & 1397\,m/s   & 7/7 & 1500\,m/s & 888 & 0\,\% \\
+0,04   & 7/7 & 1167\,m/s   & 7/7 & 1500\,m/s & 918 & 0\,\% \\
+0,05   & 6/7 & pas d'arrêt & 7/7 & 1500\,m/s & 924 & 0\,\% \\
+0,08   & 3/7 & pas d'arrêt & 7/7 & 1501\,m/s & 944 & 0\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Seuil absolu et seuil corrigé en $1/d$ ($d_{\text{ref}} = 200$\,m), en M.}
+\label{tab:seuils1d}
+\end{table}
+
+Avec le seuil corrigé, la vitesse déduite des déclenchements vaut 1500\,m/s pour tous les
+seuils, et les 7 récepteurs sont atteints même à 0,08 : chaque récepteur se déclenche à
+la même phase de l'onde. Le choix du seuil devient peu critique : de 0,01 à 0,08, rien
+de l'onde directe n'est perdu, et l'arrêt fait perdre 27 à 30\,\% de l'énergie
+enregistrée, c'est-à-dire les réflexions sur les bords, ce qui est acceptable si seule
+l'onde directe nous intéresse. La limite est qu'il faut connaître la position de la
+source et un milieu où l'amplitude décroît en $1/d$, ce qui est notre cas : les pics
+mesurés suivent $1/d$ (0,196 à 200\,m, 0,049 à 800\,m).
 
 \subsection{Surcoût de chaque traitement}
 
@@ -1392,10 +1523,14 @@ ceux qui écrivent encore des champs complets en texte restent chers, même quan
 L'in situ est inutile quand les données brutes sont déjà petites et déjà en mémoire,
 comme les sismogrammes : écrire 160\,Ko ne coûte rien, et l'ad-hoc garde toute sa
 flexibilité. Il devient rentable dès que les données brutes sont beaucoup plus
-volumineuses que le résultat utile : pour les snapshots, il divise le temps par 21. Ce
-facteur reste le même de S à L, mais le temps gagné, lui, grandit comme le nombre de
-nœuds : 35\,s en S, 2\,000\,s en L, puisque le volume ad-hoc suit $N^3$ alors qu'une
-statistique fait toujours quelques centaines d'octets. Il devient indispensable
+volumineuses que le résultat utile : pour les snapshots, il divise le temps par 21
+contre notre référence CSV. Contre une référence binaire relue une seule fois, le gain
+de temps disparaît tant que l'in situ écrit lui-même un gros fichier (les pics par
+nœud), et vaut environ 1,8 sans ce fichier (section~\ref{sec:refbin}) : l'in situ ne
+gagne du temps que s'il remplace vraiment l'écriture par des résultats réduits. Le
+volume, lui, reste divisé par 4 à 20, et l'écart grandit comme le nombre de nœuds,
+puisque le volume ad-hoc suit $N^3$ alors qu'une statistique fait toujours quelques
+centaines d'octets. Il devient indispensable
 dans deux cas : quand le volume à écrire dépasse ce que le système de fichiers peut
 absorber, comme pour la simulation de 19 milliards de nœuds, et quand l'analyse doit
 porter sur tous les pas de temps : une analyse limitée aux pas sauvegardés (un sur 50)
@@ -1473,9 +1608,11 @@ temps d'écriture, mais pas pour le volume ni pour la relecture.
 
 Le traitement in situ est utile quand les données brutes sont beaucoup plus
 volumineuses que ce qu'on veut en retenir. Dans notre simulation, écrire le champ
-complet coûte environ 95\,\% du temps total ; faire les mêmes analyses en in situ divise le temps
-par 21 sur le plus grand maillage, avec les mêmes résultats, et permet d'analyser plus
-souvent, là où une analyse limitée aux pas sauvegardés (un sur 50) sous-estime de
+complet en CSV coûte environ 95\,\% du temps total ; faire les mêmes analyses en in situ
+divise le temps par 21 sur le plus grand maillage, avec les mêmes résultats. Mais ce
+gain vient surtout du format : contre un ad-hoc binaire relu une seule fois, l'in situ
+n'est plus rapide que s'il n'écrit que des résultats réduits (environ 1,8 fois sans le
+fichier des pics par nœud). Il permet aussi d'analyser plus souvent, là où une analyse limitée aux pas sauvegardés (un sur 50) sous-estime de
 14\,\% en moyenne le maximum d'un signal ponctuel. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
 compression et les sorties pilotées par la simulation réduisent encore le volume écrit,
 pour un surcoût de quelques pour cent dès qu'on abandonne le CSV, et ce sont les seules
@@ -1541,7 +1678,12 @@ Compression, volume et temps & \code{compression\_gpu\_20261108\_2124/} &
 Compression, qualité & \code{analysis/resultats\_compression/} & \code{analysis/} \\
 Sorties pilotées & \code{tp3\_sorties\_pilotees/} & \code{benchmark/bench\_tp3.py},
   \code{analysis/plot\_tp3.py} \\
-Choix du seuil & \code{tp3\_seuils/} & \code{benchmark/bench\_seuils.py} \\
+Choix du seuil & \code{tp3\_seuils/}, \code{tp3\_seuils\_1sur\_d/} &
+  \code{benchmark/bench\_seuils.py} \\
+Référence ad-hoc binaire & \code{campagne\_bin\_20261213\_1926/} &
+  \code{analysis/bench\_adhoc\_insitu.py}, \code{analysis/adhoc\_bin\_unepasse.py} \\
+Fréquence du GPU & \code{anomalie\_calcul\_20261213\_2011/} &
+  \code{benchmark/anomalie\_calcul.sh}, \code{analysis/anomalie\_calcul.py} \\
 \bottomrule
 \end{tabular}
 \caption{Emplacement des données et des scripts (chemins relatifs à
