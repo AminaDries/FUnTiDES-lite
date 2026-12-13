@@ -1274,12 +1274,11 @@ au même niveau, et le taux décroît lentement avec la propagation de l'onde.
 
 Nous avons également testé en Python, sur le cas $20^3$ avec une quantification sur 8
 bits, deux pistes pour améliorer le RLE. La première consiste à trier les nœuds selon
-leur distance à la source ; elle apporte un gain de 1,2. La seconde consiste à coder la
+leur distance au centre du domaine, où se trouve la source ; elle apporte un gain de 1,2. La seconde consiste à coder la
 différence entre deux snapshots successifs, avec un gain d'environ 5\,\%. Ces résultats
 restent modestes par rapport au facteur de compression de 6,9 déjà obtenu. De plus, le
 tri suppose de connaître la position de la source et de travailler dans un milieu
-homogène. Nous n'avons pas non plus compressé les sismogrammes : avec 600 échantillons,
-le gain obtenu est seulement de 1,16.
+homogène. Nous avons aussi appliqué ce codage aux sismogrammes (7 récepteurs, 1499 échantillons ; script \code{analysis/rle\_sismogrammes.py}). Avec 8 bits, le RLE réduit encore la taille d'un facteur 1,5, soit 6,1 au total par rapport à \code{float32}. Avec 16 bits, il ne sert à rien (facteur entre 0,9 et 1,1 selon la taille). Ce gain n'a de toute façon aucun intérêt, car le fichier des sismogrammes ne fait que 160\,Ko.
 
 \subsection{Sorties pilotées par la simulation}
 
