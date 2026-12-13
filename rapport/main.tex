@@ -560,11 +560,13 @@ traite tous les nœuds en même temps, alors que le processeur les parcourt un p
 workflow complet, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
 pèsent peu dans le temps total.
 
-Ces résultats doivent néanmoins être interprétés avec prudence. Les workflows reposent
-sur deux langages différents, Python et C++, et nos mesures ne distinguent pas
-précisément le temps de lecture des fichiers de celui consacré au calcul. Le gain
-attribuable à l'in situ concerne donc principalement les opérations qu'il permet
-d'éviter : l'écriture, la relecture et les copies de données.
+Ces résultats doivent néanmoins être interprétés avec prudence. Les deux workflows
+reposent sur deux langages différents, Python et C++. Pour deux des trois scripts Python
+(statistiques et histogramme), nous avons mesuré séparément la lecture des fichiers et le
+calcul : en taille L, la lecture prend 263\,s et le calcul 16 à 17\,s, soit 94\,\% du temps
+de chaque script. Pour le script de la vitesse, nous n'avons pas fait cette séparation. Le
+gain de l'in situ vient donc surtout des opérations qu'il permet d'éviter : l'écriture, la
+relecture et les copies de données.
 
 Par ailleurs, les fichiers ont été relus alors qu'ils étaient encore présents dans le
 cache disque, que nous n'avons pas pu vider faute de droits suffisants. Le temps de
@@ -591,7 +593,7 @@ coûte, par snapshot, 33,7\,s d'écriture et 34,4\,s de Python, alors que l'in s
 0,04\,s d'analyse par snapshot. Les scripts Python sont vectorisés avec NumPy, donc
 rapides pour le calcul lui-même. Le temps Python est en réalité dominé par la lecture :
 les scripts des statistiques et de l'histogramme, qui font des calculs très simples,
-prennent chacun 281\,s, c'est-à-dire le temps de relire les 42\,Go. Le script de la
+prennent chacun environ 280\,s, dont 263\,s pour relire les 42\,Go et 16 à 17\,s seulement pour calculer. Le script de la
 vitesse prend 467\,s parce qu'il garde un maximum par nœud sur les 30 fichiers. Si un
 seul script lisait les snapshots une fois pour faire les trois analyses, le Python
 coûterait environ 470\,s au lieu de 1031\,s, et l'in situ resterait environ 15 fois plus
@@ -891,7 +893,7 @@ résultats :
         divisant déjà le temps par 18.
   \item Mesures GPU sur une seule machine (compression sans \code{fsync}) ; mesures CPU
         sur une autre machine : ordre de grandeur seulement.
-  \item Python en L mesuré une seule fois, lecture et analyse non séparées.
+  \item Python en L mesuré une seule fois ; lecture et calcul séparés pour deux scripts sur trois.
   \item Qualité vérifiée uniquement sur le cas $20^3$ (un run, 60 snapshots) ; les
         nombres de bits inférieurs à 8, l'ordre des nœuds et la différence n'existent
         qu'en Python.
