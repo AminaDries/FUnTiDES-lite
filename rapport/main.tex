@@ -437,7 +437,12 @@ qui évitent les problèmes de stabilité numérique de la formule $E[X^2] - E[X
 
 L'histogramme nécessite de connaître les bornes à l'avance. À partir d'une première
 exécution, nous les avons fixées à $\pm 2{,}237$, en ajoutant deux classes pour les
-valeurs qui dépassent cet intervalle. Enfin, pour estimer la vitesse du front, la
+valeurs qui dépassent cet intervalle. Ces bornes sont les mêmes pour S, M et L, alors que
+le maximum de $|p|$ augmente avec la taille : 2,36 en S, 7,2 en M et 42,4 en L. Au pas du
+maximum, 99,7\,\% des nœuds tombent dans la classe centrale, et 4, 19 et 147 nœuds sortent
+des bornes. L'histogramme décrit donc surtout les valeurs proches de zéro. Cela ne gêne pas
+la comparaison, puisque l'ad-hoc et l'in situ utilisent les mêmes bornes, mais pour une
+étude physique il faudrait adapter les bornes à chaque taille. Enfin, pour estimer la vitesse du front, la
 simulation conserve pour chaque nœud le maximum de $|p|$ ainsi que le pas auquel il est
 atteint. L'ajustement est réalisé à la fin de la simulation.
 
