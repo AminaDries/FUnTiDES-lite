@@ -208,9 +208,12 @@ sans barrière, on mesurerait le lancement du calcul et non son exécution. Un
 \paragraph{Copie GPU$\to$hôte.} Avec la mémoire unifiée, il n'y a pas de copie
 explicite : les pages migrent quand le CPU les lit. Pour mesurer ce coût à part, nous
 faisons, juste avant chaque écriture ou analyse sur l'hôte, une lecture chronométrée de
-tout le champ, qui force la migration. Le temps d'écriture qui suit ne contient alors
-plus la copie. Le retour des pages vers le GPU, lui, apparaît dans le temps de calcul du
-pas suivant.
+tout le champ, qui force la migration. Pour les snapshots ad-hoc, cette sonde est faite
+à l'intérieur de la région chronométrée de l'écriture : le temps d'écriture ad-hoc
+(\code{snapshot\_write\_time\_s}) contient donc la copie (3,96\,s en L, soit 0,4\,\%
+des 1010\,s). Dans les figures qui empilent écriture et copie, nous retirons la copie de
+la barre d'écriture pour ne pas la compter deux fois. Le retour des pages vers le GPU,
+lui, apparaît dans le temps de calcul du pas suivant.
 
 \paragraph{Cache d'écriture et de lecture.} Un \code{write} ne fait que copier les
 données dans le cache du système, qui les écrira sur le disque plus tard. Nous mesurons
@@ -226,7 +229,8 @@ Chaque configuration est lancée une fois sans mesure (chauffe), puis cinq fois.
 donnons la médiane, avec le minimum et le maximum quand ils sont utiles. Le temps de
 calcul est très stable : l'écart entre minimum et maximum est inférieur à 1\,\% sur
 toutes nos campagnes GPU. Les temps d'écriture varient davantage, parce qu'ils dépendent
-de l'état du cache : au TP1, l'écriture des snapshots en M allait de 180 à 277\,s. Les
+de l'état du cache : en M, l'écriture des 30 snapshots varie de 126,5 à 130,2\,s sur
+les cinq runs (environ 3\,\%), contre moins de 1\,\% pour le calcul. Les
 analyses Python en L n'ont été lancées qu'une fois, à cause de leur durée (17 minutes).
 
 \subsection{Référence ad-hoc}
@@ -245,12 +249,14 @@ coût, mesuré ci-dessous.
 \toprule
 Config. & Calcul (s) & Écriture (s) & Part des E/S & Volume & Débit \\
 \midrule
-M & 6,2  & 267  & 98\,\% & 5,4\,Go  & 20\,Mo/s \\
-L & 51,5 & 1315 & 96\,\% & 41,8\,Go & 32\,Mo/s \\
+S & 0,55  & 16,3 [16,3\,;\,16,3]     & 88\,\% & 716\,Mo  & 44\,Mo/s \\
+M & 5,26  & 126,5 [126,5\,;\,130,2]  & 95\,\% & 5,4\,Go  & 43\,Mo/s \\
+L & 48,95 & 1010,4 [1010,0\,;\,1013,3] & 95\,\% & 41,8\,Go & 41\,Mo/s \\
 \bottomrule
 \end{tabular}
-\caption{Référence ad-hoc : coût des 30 snapshots CSV (médiane de 3 runs, mesure du
-TP1).}
+\caption{Référence ad-hoc : coût des 30 snapshots CSV sur GPU (médiane de 5 runs après
+une chauffe, [minimum\,;\,maximum], \code{campagne\_gpu\_tp2\_final/}). La part des E/S est
+l'écriture divisée par le temps total du processus.}
 \label{tab:ref}
 \end{table}
 
@@ -263,12 +269,12 @@ logarithmique).}
 \end{figure}
 
 \paragraph{Lecture de la figure~\ref{fig:tp1temps}.} Pour chaque maillage, la barre de
-gauche est le temps de calcul sans snapshots ; la barre de droite empile le calcul avec
-snapshots (bleu clair) et l'écriture (rouge). L'axe vertical est logarithmique : une
-graduation correspond à un facteur 10. La partie bleu clair est à peine visible : en
-$200^3$, la simulation calcule pendant 50\,s et écrit pendant 1315\,s. Les barres
-d'erreur (minimum et maximum) sont invisibles pour le calcul et grandes pour l'écriture
-en $100^3$ : l'écriture est la partie instable.
+gauche (gris clair) est le temps de calcul sans snapshots ; la barre de droite empile le
+calcul avec snapshots (gris foncé) et l'écriture (rouge). L'axe vertical est
+logarithmique : une graduation correspond à un facteur 10. La partie grise foncée est à
+peine visible : en $200^3$, la simulation calcule pendant 49\,s et écrit pendant
+1010\,s. Les barres d'erreur (minimum et maximum des cinq runs) sont à peine visibles :
+la dispersion est faible, un peu plus grande pour l'écriture en $100^3$.
 
 \begin{figure}[H]
 \centering
@@ -281,25 +287,32 @@ en $100^3$ : l'écriture est la partie instable.
 passe de 5,4 à 41,8\,Go quand le nombre de nœuds est multiplié par 8 : il suit le nombre
 de nœuds, donc $N^3$. Sur les trois tailles, nous mesurons 716\,Mo, 5,4\,Go et 41,8\,Go,
 soit des facteurs 7,5 et 7,7 (proches de 8, l'écart venant de la longueur variable des
-nombres écrits en texte). À droite, le débit reste entre 20 et 32\,Mo/s, alors que le
+nombres écrits en texte). À droite, le débit reste entre 41 et 44\,Mo/s, alors que le
 disque écrit à plus de 1\,Go/s.
 
-\paragraph{Ce que montre la référence.} Les entrées/sorties représentent 96 à 98\,\% du
+\paragraph{Ce que montre la référence.} Les entrées/sorties représentent 88 à 95\,\% du
 temps total : dans ce workflow, ce n'est pas le calcul qui coûte, ce sont les sorties.
 Le débit très bas montre que la limite n'est pas le disque, mais la conversion de chaque
-nombre en texte, à laquelle s'ajoute la migration du champ vers le CPU. Notre workflow
-ad-hoc n'est donc pas le meilleur possible : en binaire (\code{float32}), les mêmes
-30 snapshots font 8,5\,Go et s'écrivent en 60\,s au lieu de 1061\,s en L
-(section~\ref{sec:compression}). Même optimisé, il garde un volume proportionnel au
-nombre de nœuds et demande de tout relire pour analyser. Ce volume est extrapolé à une
-grande simulation en section~\ref{sec:scaling}.
+nombre en texte (nous n'avons pas isolé cette étape). La copie GPU$\to$hôte, elle,
+pèse peu : 3,96\,s sur 1010\,s en L.
 
-\paragraph{Mesures refaites dans la campagne finale.} Ces mesures du TP1 (3 runs) ont été
-refaites avec 5 runs lors de la campagne finale sur GPU
-(section~\ref{sec:snapref}). L'écriture y est plus rapide (1010,4\,s contre 1315\,s en
-L, 41 au lieu de 32\,Mo/s), mais la conclusion est la même : les entrées/sorties
-représentent environ 95\,\% du temps total. Toutes les comparaisons qui suivent
-utilisent cette campagne finale.
+\paragraph{Part due au format CSV.} Une partie du coût de cette référence vient du choix
+du CSV, et non du principe ad-hoc. En L, les mêmes 30 snapshots écrits en binaire
+(\code{float32}) prennent environ 9\,s d'écriture au lieu de 1010\,s, et le run complet
+dure 59,9\,s au lieu de 1060\,s (section~\ref{sec:compression}). Le gain annoncé de l'in
+situ face à cette référence mélange donc deux effets : le format texte, que l'on peut
+supprimer sans in situ, et la suppression des snapshots eux-mêmes. En binaire, l'ad-hoc
+a un temps total plus court que l'in situ GPU en L (59,9\,s contre 99,1\,s, sans
+l'analyse Python), mais nous n'avons pas mesuré la relecture et l'analyse Python des snapshots
+binaires : le facteur d'environ 21 entre ad-hoc CSV (2091\,s avec Python) et in situ
+(99\,s) est donc une borne haute. Même optimisé, l'ad-hoc garde un volume proportionnel
+au nombre de nœuds et demande de tout relire pour analyser ; ce volume est extrapolé à
+une grande simulation en section~\ref{sec:scaling}.
+
+\paragraph{Précision des valeurs écrites.} Les valeurs du CSV sont écrites avec 6 chiffres
+significatifs (erreur relative jusqu'à environ $5\cdot10^{-6}$). Les statistiques
+calculées en Python sur ces fichiers ont donc une précision légèrement inférieure à
+celles calculées en in situ sur les valeurs en mémoire.
 
 
 % =====================================================================
@@ -1554,7 +1567,8 @@ campagne un \code{README} ou un fichier de résumé qui indique le commit mesur�
 \toprule
 Contenu & Données brutes & Script \\
 \midrule
-Référence ad-hoc (TP1), passage à l'échelle & \code{figures/summary.csv}, \code{gpu\_laptop.csv},
+Référence ad-hoc (CSV) & \code{campagne\_gpu\_tp2\_final/} (\code{runs.csv}) & \code{analysis/figure\_reference\_adhoc.py} \\
+Passage à l'échelle & \code{figures/summary.csv}, \code{gpu\_laptop.csv},
   \code{cfl\_laptop.csv} & \code{benchmark/run\_benchmark.py}, \code{plot\_benchmark.py},
   \code{plot\_scaling.py} \\
 Sismogrammes ad-hoc / in situ & \code{sismos\_gpu\_v2/} & \code{figures\_sismos/} \\

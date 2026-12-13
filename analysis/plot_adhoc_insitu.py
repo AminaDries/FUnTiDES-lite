@@ -149,6 +149,8 @@ def main():
         gauche = 0.0
         for cle, nom_p, c in parts:
             v = l[cle]
+            if m == "adhoc" and cle == "ecriture_s":
+                v -= l["copie_gpu_hote_s"]  # snapshot_write_time_s contient deja la copie
             ax.barh(k, v, left=gauche, color=c, edgecolor="white", linewidth=1,
                     label=nom_p if k == 0 else None)
             gauche += v
