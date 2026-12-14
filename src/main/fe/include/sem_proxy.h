@@ -173,6 +173,9 @@ class SEMproxy
   std::string slice_axis_;
   float slice_pos_;
   std::string slice_folder_;
+    std::vector<int> slice_nodes_;       
+  bool slice_init_done_ = false;       
+  double slice_init_s_ = 0.0;          
 
   
   // images PPM des slices (TP3, partie 1)
