@@ -84,6 +84,12 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
 
   seismo_dir_ = opt.seismo_dir;
   readReceivers(opt.receivers_file, opt);
+  // Comportement par defaut annonce explicitement : les sismogrammes sont ecrits
+  // (petit fichier CSV) sauf avec --no-seismos ; le fsync seulement avec --fsync.
+  if (!opt.no_seismos)
+    std::cout << "Seismograms will be written to " << seismo_dir_
+              << "/ (default; --no-seismos to disable, --fsync to sync them)"
+              << std::endl;
 
   bool isModelOnNodes = opt.isModelOnNodes;
   opt_ = opt;
@@ -232,11 +238,15 @@ void SEMproxy::run()
   // Mode "host" (ou build sans Kokkos) : boucles sur l'hote, apres la sonde de copie.
 #ifdef USE_KOKKOS
   const bool insituOnDevice = (opt_.insitu_mode == "device");
-  // Memoire du GPU seul (CudaSpace), PAS la memoire partagee (UVM) : l'hote
-  // relit les classes a chaque analyse ; en UVM la page ferait l'aller-retour
-  // et le pilote finit par la laisser cote hote -> chaque atomic_add du GPU
-  // traverse alors le PCIe (mesure : x70 sur le temps total a M).
+  // Espace memoire par defaut de l'espace d'execution. Verifie a l'execution
+  // (nom affiche au lancement) : \"Cuda\", c'est-a-dire CudaSpace (memoire du GPU
+  // seul), et non CudaUVMSpace, malgre Kokkos_ENABLE_CUDA_UVM=ON. Le gain sur l'histogramme (910 s -> 0,06 s en M, commit 7777beb)
+  // vient de l'histogramme local par equipe (HistogramTeam) : deplacer seulement
+  // ces tampons n'avait rien change.
   using InsituMem = Kokkos::DefaultExecutionSpace::memory_space;
+  if (insituOnDevice)
+    std::cout << "---- In-situ buffers memory space : " << InsituMem::name()
+              << std::endl;
   Kokkos::View<double*, InsituMem> velMaxD("velMaxD", insituOnDevice ? velNodes : 0);
   Kokkos::View<int*, InsituMem> velStepD("velStepD", insituOnDevice ? velNodes : 0);
   Kokkos::View<unsigned long long*, InsituMem> histD(

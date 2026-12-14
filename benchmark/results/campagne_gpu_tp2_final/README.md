@@ -17,8 +17,15 @@ Lectures « à chaud » (vider le cache demande `sudo`). Référence `sans` : `-
 | `run_benchmark/` | snapshots vs slices vs sans, S/M/L | `7777beb` |
 | `logs/` | logs complets des deux campagnes | |
 
-Le code mesuré par `sans`, `adhoc*` et `insitu_host` est identique entre `64b893c` et `7777beb`
-(seul le chemin GPU de l'histogramme in-situ a changé), d'où la fusion des deux campagnes.
+Le code mesuré par `sans`, `adhoc*` et `insitu_host` est identique entre `64b893c` et `7777beb`,
+d'où la fusion des deux campagnes. Vérification (`git diff --stat 64b893c 7777beb`) : seuls
+`src/main/fe/include/insitu_gpu.h` (+55 lignes : nouveau foncteur `HistogramTeam`) et
+`src/main/fe/src/sem_proxy.cc` (+18/−7) changent. Dans `sem_proxy.cc`, toutes les lignes
+modifiées sont dans les branches `if (insituOnDevice)` (mode `--insitu-mode device`) :
+l'histogramme GPU passe d'un `atomic_add` global à un histogramme par équipe, et les tampons
+in-situ du GPU (`velMaxD`, `velStepD`, `histD`) changent d'espace mémoire. Ces tampons ont une
+taille nulle hors du mode device. Les modes `sans`, `adhoc`, `adhoc_fsync` et `insitu_host`
+n'exécutent donc aucune ligne modifiée.
 
 ## Lignes `insitu` / `insitu_fsync` de `S/` et `M/` : à NE PAS utiliser comme mesures
 
@@ -32,3 +39,11 @@ Elles sont gardées comme illustration du piège, les vraies mesures sont dans `
 
 Les fichiers de pics par nœud `insitu_vel.csv` (≈ 33 Mo en S, 260 Mo en M, 2 Go en L,
 seule sortie in-situ qui croît en N³) et les snapshots (42 Go en L) restent en local.
+
+## Espace mémoire des tampons in situ (vérifié le 14/12/2026)
+
+Le solveur affiche au lancement l'espace mémoire des tampons in situ du mode device :
+`---- In-situ buffers memory space : Cuda`, c'est-à-dire `CudaSpace` (mémoire du GPU
+seul), et non `CudaUVMSpace`, malgré `Kokkos_ENABLE_CUDA_UVM=ON`. Le gain de l'histogramme
+(910 s → 0,06 s en M) vient de l'histogramme local par équipe (`HistogramTeam`, commit
+`7777beb`), pas de ce placement : déplacer seulement les tampons n'avait rien changé.
