@@ -1171,15 +1171,13 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
   auto t2 = std::chrono::steady_clock::now();
   writeTime += std::chrono::duration<double>(t2 - t1).count();
 
-  // ===== Phase 3 : fsync (forcer l'écriture réelle sur le disque) =====
-  int fd = ::open(name.str().c_str(), O_WRONLY);
-  if (fd >= 0)
+  // ===== Phase 3 : fsync, seulement avec --fsync 
+  if (opt_.fsync_snapshots)
   {
-    ::fsync(fd);
-    ::close(fd);
+    syncFile(name.str());
+    fsyncTime += std::chrono::duration<double>(
+                     std::chrono::steady_clock::now() - t2).count();
   }
-  auto t3 = std::chrono::steady_clock::now();
-  fsyncTime += std::chrono::duration<double>(t3 - t2).count();
 
   return bytes;
 }
@@ -1400,11 +1398,14 @@ std::size_t SEMproxy::saveSliceImage(int timestep, const arrayReal& field)
   const auto t2 = std::chrono::steady_clock::now();
   image_write_s_ += std::chrono::duration<double>(t2 - tw).count();
   
-  // --- 5. fsync ---
-  syncFile(name.str());
-  image_fsync_s_ += std::chrono::duration<double>(
-                        std::chrono::steady_clock::now() - t2).count();
-
+    // --- 5. fsync : seulement avec --fsync
+  if (opt_.fsync_snapshots)
+  {
+    syncFile(name.str());
+    image_fsync_s_ += std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - t2).count();
+  }
+ 
   image_count_++;
   return bytes;
 }
