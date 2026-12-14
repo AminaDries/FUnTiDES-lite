@@ -15,8 +15,14 @@ import sys
 
 DOSSIER = sys.argv[1]
 TAILLES = ["S", "M", "L"]
-CONFIGS = ["host_p6", "device_p6", "device_p3"]
-PHASES = ["image_init_s", "image_extract_s", "image_copy_s", "image_write_s", "image_fsync_s"]
+PHASES_IMAGES = ["image_init_s", "image_extract_s", "image_copy_s", "image_write_s", "image_fsync_s"]
+PHASES_SLICES = ["slice_init_s", "slice_extract_time_s", "slice_write_time_s", "slice_fsync_time_s"]
+CONFIGS = {  # configuration -> colonnes de ses phases dans metrics.csv
+    "slices": PHASES_SLICES,
+    "host_p6": PHASES_IMAGES,
+    "device_p6": PHASES_IMAGES,
+    "device_p3": PHASES_IMAGES,
+}
 REPS = range(1, 6)  # rep0 = chauffe, ecartee
 
 
@@ -37,7 +43,7 @@ for taille in TAILLES:
         avec = lire(taille, config, "total_time_s")
         surcout = statistics.median(avec) - ref
         bas, haut = min(avec) - max(sans), max(avec) - min(sans)
-        phases = sum(statistics.median(lire(taille, config, p)) for p in PHASES)
+        phases = sum(statistics.median(lire(taille, config, p)) for p in CONFIGS[config])
         lignes.append({
             "taille": taille,
             "config": config,
