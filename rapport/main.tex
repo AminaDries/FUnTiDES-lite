@@ -1325,13 +1325,22 @@ RLE n'apporte plus rien dès que ces zéros disparaissent, vers 0,05\,s. Après
 quantification sur 8 bits (orange) ou 16 bits (vert), les petites valeurs sont arrondies
 au même niveau, et le taux décroît lentement avec la propagation de l'onde.
 
-Nous avons également testé en Python, sur le cas $20^3$ avec une quantification sur 8
-bits, deux pistes pour améliorer le RLE. La première consiste à trier les nœuds selon
-leur distance au centre du domaine, où se trouve la source ; elle apporte un gain de 1,2. La seconde consiste à coder la
-différence entre deux snapshots successifs, avec un gain d'environ 5\,\%. Ces résultats
-restent modestes par rapport au facteur de compression de 6,9 déjà obtenu. De plus, le
-tri suppose de connaître la position de la source et de travailler dans un milieu
-homogène. Nous avons aussi appliqué ce codage aux sismogrammes (7 récepteurs, 1499 échantillons ; script \code{analysis/rle\_sismogrammes.py}). Avec 8 bits, le RLE réduit encore la taille d'un facteur 1,5, soit 6,1 au total par rapport à \code{float32}. Avec 16 bits, il ne sert à rien (facteur entre 0,9 et 1,1 selon la taille). Ce gain n'a de toute façon aucun intérêt, car le fichier des sismogrammes ne fait que 160\,Ko.
+Nous avons refait ces études en taille M, sur GPU (30 snapshots, 8 bits, bornes propres
+à chaque snapshot). Elles contredisent en partie le cas $20^3$.
+
+Trier les nœuds par distance au centre, où se trouve la source, apportait un gain de 1,2
+en $20^3$. En M, cela fait perdre : le facteur du RLE passe de 1,37 à 1,19. Coder la
+différence entre deux snapshots successifs fait aussi perdre (1,25). En revanche, coder la
+différence entre nœuds voisins donne 1,75, soit un gain de 1,28. C'est la meilleure
+méthode testée. Sur 16 bits, ces pistes ne changent presque rien.
+
+Avec des bornes fixes pour toute la simulation, le facteur monte à 22 sur 8 bits. Mais
+l'erreur du pire snapshot atteint 10 fois son maximum (1000\,\%), même si elle ne vaut que
+0,27\,\% du maximum global. Ce gain se paie donc par une perte de précision quand la
+pression est faible. Ces résultats dépendent du maillage : il faut les vérifier sur la
+taille visée.
+
+Nous avons aussi appliqué ce codage aux sismogrammes (7 récepteurs, 1499 échantillons ; script \code{analysis/rle\_sismogrammes.py}). Avec 8 bits, le RLE réduit encore la taille d'un facteur 1,5, soit 6,1 au total par rapport à \code{float32}. Avec 16 bits, il ne sert à rien (facteur entre 0,9 et 1,1 selon la taille). Ce gain n'a de toute façon aucun intérêt, car le fichier des sismogrammes ne fait que 160\,Ko.
 
 \subsection{Sorties pilotées par la simulation}
 
