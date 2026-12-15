@@ -1229,14 +1229,16 @@ de 3,2.
 \toprule
 Mode (surcoût par rapport au run sans sortie) & S & M & L \\
 \midrule
-binaire \code{float32}                     & +11,6\,\% & +10,7\,\% & +15,1\,\% \\
-q8                                         & +11,6\,\% & +4,5\,\%  & +5,1\,\% \\
-q8 + RLE                                   & +18,0\,\% & +10,9\,\% & +11,9\,\% \\
-q16 + RLE                                  & +31,8\,\% & +12,9\,\% & +16,5\,\% \\
-q8 + RLE, quantification sur l'hôte        & +32,7\,\% & +23,8\,\% & +30,5\,\% \\
+binaire \code{float32}                     & +17,1\,\% & +10,9\,\% & +15,0\,\% \\
+\code{f16}                                 & +25,2\,\% & +4,4\,\%  & +5,1\,\% \\
+q8                                         & +15,3\,\% & +4,5\,\%  & +5,2\,\% \\
+q8 + RLE                                   & +22,5\,\% & +11,0\,\% & +12,1\,\% \\
+q16 + RLE                                  & +35,4\,\% & +12,8\,\% & +16,0\,\% \\
+q8 + RLE, quantification sur l'hôte        & +37,1\,\% & +23,5\,\% & +30,4\,\% \\
 \bottomrule
 \end{tabular}
-\caption{Surcoût en temps total (médiane de 5 runs, sans \code{fsync}).}
+\caption{Surcoût en temps total (médiane de 5 runs, sans \code{fsync}). Le run sans sortie
+est mesuré dans la même campagne : 0,80\,s, 6,73\,s et 52,3\,s pour S, M et L.}
 \label{tab:compsurcout}
 \end{table}
 
@@ -1252,7 +1254,8 @@ en taille L), le volume total est divisé par 22, coordonnées comprises.
 En taille L, l'écriture au format binaire \code{float32} augmente déjà le temps
 d'exécution d'environ 15\,\% par rapport à une simulation sans sortie. La quantification
 sur 8 bits ramène ce surcoût à 5\,\%, car elle permet d'écrire quatre fois moins de
-données. Le RLE réduit encore le volume, mais son exécution sur l'hôte ajoute 4,4\,s en
+données. Le format \code{f16}, à 2 octets par valeur, a le même surcoût (5\,\%), mais
+ne divise le volume que par 1,8 (coordonnées comprises), contre 3,1 pour q8. Le RLE réduit encore le volume, mais son exécution sur l'hôte ajoute 4,5\,s en
 taille L. Il est donc surtout intéressant lorsque l'économie d'espace disque est
 prioritaire. Pour les petits maillages, le volume de données est trop faible pour que le
 gain compense toujours le coût du codage.
@@ -1298,7 +1301,7 @@ mesuré séparément cette contribution. C'est la dégradation de l'énergie qui
 \code{float32}, la quantification sur 8 bits seule divise le volume par 4 pour +5\,\%
 de temps ; ajouter le RLE le divise par 6,9 pour +12\,\%. Dans les deux cas, l'erreur
 maximale reste de 0,4\,\% du pic et l'énergie change de 0,36\,\%. Sur 16 bits, l'erreur
-devient négligeable, mais le volume n'est divisé que par 3,2 pour +16,5\,\%. En dessous
+devient négligeable, mais le volume n'est divisé que par 3,2 pour +16\,\%. En dessous
 de 8 bits, le volume baisse encore, mais l'énergie devient fausse. Nous retenons donc
 8 bits, avec le RLE quand l'espace disque compte plus que le temps, et sans RLE sinon.
 
