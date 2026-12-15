@@ -85,11 +85,12 @@ millions de nœuds), avec les mêmes résultats à l'arrondi près. Mais contre 
 référence ad-hoc équitable, en binaire et relue une seule fois, ce gain de temps
 disparaît (96\,s contre 99\,s) : il venait presque entièrement du format CSV. L'in situ
 garde un volume 4 fois plus petit, et serait environ 1,8 fois plus rapide sans le
-fichier des pics par nœud qu'il écrit encore en texte. L'in situ permet aussi
-d'analyser chaque pas de temps, alors que l'ad-hoc ne voit le champ qu'aux pas
-sauvegardés : un signal dont on ne garde qu'un pas sur 50 voit son maximum sous-estimé
-de 14\,\% en moyenne (sismogrammes sous-échantillonnés exprès ; nos sismogrammes
-ad-hoc, écrits à chaque pas, n'ont pas ce défaut).
+fichier des pics par nœud qu'il écrit encore en texte. Son vrai
+avantage est ailleurs : il peut analyser chaque pas de temps, alors que l'ad-hoc ne voit
+le champ qu'aux pas sauvegardés. Avec un pas sur 50, le pic de $|p|$ de chaque nœud est
+sous-estimé de 13\,\% en moyenne et la vitesse du front de 2,5\,\% ; à chaque pas, l'in
+situ retrouve la vitesse du modèle (1500\,m/s), pour environ 70\,\% de temps de calcul en
+plus, alors que l'ad-hoc demanderait 425\,Go de snapshots.
 Pour les sismogrammes, en revanche, l'in situ n'apporte rien de mesurable. Les
 traitements avancés réduisent encore le volume écrit : les slices le divisent par 377,
 la compression sur 8 bits avec RLE par 6,9 par rapport au binaire, les images par
@@ -303,8 +304,9 @@ section~\ref{sec:snapref}. Elle montre que l'écriture représente environ 95\,\
 total, avec un débit d'environ 42\,Mo/s, alors que le disque écrit à plus de 1\,Go/s : la
 limite est la conversion de chaque nombre en texte, pas le disque. Notre workflow
 ad-hoc n'est donc pas le meilleur possible : en binaire (\code{float32}), les mêmes
-30 snapshots font 8,5\,Go et s'écrivent en 60\,s au lieu de 1060\,s en L
-(section~\ref{sec:compression}). Même optimisé, il garde un volume proportionnel au
+30 snapshots font 8,5\,Go et s'écrivent en 9\,s, copie GPU$\to$hôte comprise, au lieu de
+1006\,s en L ; la simulation complète prend alors 61\,s au lieu de 1060\,s
+(section~\ref{sec:refbin}). Même optimisé, il garde un volume proportionnel au
 nombre de nœuds et demande de tout relire pour analyser.
 
 
@@ -397,7 +399,8 @@ L'écriture représente environ 95\,\% du temps total : le workflow prend près 
 plus de temps que la simulation seule. En taille L, le calcul sur GPU dure 52\,s, tandis
 que l'écriture dépasse 1\,000\,s. Le débit reste proche de 42\,Mo/s, une valeur bien
 inférieure aux performances attendues d'un SSD. Le formatage des nombres en texte
-pourrait expliquer cette limitation, mais nous n'avons pas vérifié cette hypothèse. Les
+explique cette limitation : en binaire, les mêmes 30 snapshots s'écrivent en 9\,s
+(section~\ref{sec:refbin}). Les
 entrées/sorties constituent donc le principal coût du workflow ad-hoc, et leur poids
 augmente avec la taille du problème. C'est cette limitation que nous cherchons à réduire
 avec l'approche in situ.
@@ -411,7 +414,9 @@ du temps. La deuxième consiste à construire un histogramme à 51 classes. Enfi
 estimons la vitesse du front d'onde en relevant, pour chaque nœud, l'instant auquel sa
 pression atteint son maximum, puis en ajustant la distance en fonction du temps. La
 vitesse attendue dans le modèle est de 1500\,m/s ; nos mesures se situent entre 1459 et
-1481\,m/s selon la taille du problème. Comme ce calcul nécessite de traiter l'ensemble
+1481\,m/s selon la taille du problème, parce que l'instant du pic n'est connu qu'aux pas
+analysés (un sur 50) ; à chaque pas, on retrouve 1500\,m/s
+(section~\ref{sec:granularite}). Comme ce calcul nécessite de traiter l'ensemble
 des données, il constitue un cas intéressant pour comparer les approches ad-hoc et
 in situ.
 
@@ -665,6 +670,73 @@ workflow.
 \subsection{Effet de la granularité temporelle}
 \label{sec:granularite}
 
+\paragraph{Analyse à chaque pas, en S, M et L.} L'ad-hoc ne voit le champ qu'aux pas
+sauvegardés, un sur 50. L'in situ, lui, peut l'analyser à chaque pas. Pour mesurer ce que
+l'ad-hoc manque entre deux snapshots, et à quel coût, nous avons lancé dans une même
+campagne, en S, M et L (5 runs) : une simulation sans sortie, les analyses in situ tous
+les 50 pas (les instants des snapshots), et les mêmes analyses à chaque pas
+(\code{benchmark/campagne\_chaque\_pas.sh}). Les analyses suivies sur toute la simulation
+sont le maximum de $|p|$ du champ, l'énergie du champ, et le pic de $|p|$ atteint par
+chaque nœud, dont on déduit la vitesse du front (même régression que plus haut).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+ & \multicolumn{5}{c}{Ce que manque un pas sur 50} & \multicolumn{2}{c}{Vitesse (m/s)} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-8}
+Taille & Max du champ & Énergie max & Énergie intégrée & Pic par nœud & Nœuds $>10\,\%$
+  & chaque pas & 1 sur 50 \\
+\midrule
+S & $-6{,}35$\,\% & $-3{,}0$\,\% & $-3{,}8$\,\% & $-12{,}7$\,\% & 50\,\% & 1500 & 1463 \\
+M & $-0{,}50$\,\% & $-3{,}3$\,\% & $-3{,}7$\,\% & $-12{,}7$\,\% & 50\,\% & 1501 & 1462 \\
+L & $0$\,\%       & $-3{,}4$\,\% & $-3{,}6$\,\% & $-13{,}2$\,\% & 50\,\% & 1501 & 1462 \\
+\bottomrule
+\end{tabular}
+\caption{Erreur d'une analyse limitée aux pas sauvegardés (un sur 50) par rapport à la
+même analyse faite à chaque pas en in situ. Pic par nœud : sous-estimation moyenne du
+maximum de $|p|$ atteint par chaque nœud touché par l'onde ; dernière colonne d'erreur :
+part des nœuds dont le pic est sous-estimé de plus de 10\,\%.}
+\label{tab:chaquepas}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{chaque_pas_M.png}
+\caption{Maximum de $|p|$ et énergie du champ en M : à chaque pas (in situ, trait bleu)
+et aux seuls pas sauvegardés (ad-hoc, points rouges).}
+\label{fig:chaquepas}
+\end{figure}
+
+\paragraph{Lecture de la figure~\ref{fig:chaquepas}.} Le trait bleu est ce que voit
+l'in situ, les points rouges ce que voit l'ad-hoc. Entre deux points, le maximum du champ
+et l'énergie oscillent à la période de l'ondelette (0,2\,s) : l'ad-hoc tombe tantôt sur
+un creux, tantôt sur une crête, et rate les pics d'énergie autour de 0,2\,s et 0,3\,s.
+
+\paragraph{Ce que l'ad-hoc manque.} Le maximum du champ entier est une mauvaise mesure
+de l'écart : il est atteint près de la source vers le pas 200, un multiple de 50 en M et
+en L, d'où une erreur presque nulle par hasard ; en S, il tombe entre deux sorties
+($-6{,}35$\,\%). Les mesures locales, elles, ne dépendent pas de ce hasard : avec un pas
+sur 50, le pic de chaque nœud est sous-estimé de 13\,\% en moyenne, et de plus de 10\,\%
+pour la moitié des nœuds, dans les trois tailles. Surtout, l'instant du pic n'est connu
+qu'à 50\,ms près : la vitesse du front tombe à 1462\,m/s ($-2{,}5$\,\%), alors qu'à
+chaque pas l'in situ retrouve 1500 à 1501\,m/s, la vitesse du modèle. Les 1459 à
+1481\,m/s mesurés avec un pas sur 50 (section~\ref{sec:snapref}) sont donc sous-estimés
+à cause de l'intervalle entre les sorties, et non de la régression.
+
+\paragraph{À quel coût.} En L, ces analyses prennent 36,5\,s à chaque pas contre 0,8\,s
+tous les 50 pas, soit 24\,ms par pas, environ 70\,\% du temps de calcul (51\,s) ; le
+workflow passe de 98,1\,s à 127,7\,s (simulation sans sortie : 52,4\,s ; le reste vient
+surtout de l'écriture du fichier des pics, la même dans les deux cas). Les proportions
+sont les mêmes en M (4,6\,s d'analyses pour 6,3\,s de calcul). Obtenir la même précision
+en ad-hoc demanderait un snapshot à chaque pas : 1499 snapshots, soit environ 425\,Go en
+binaire en L, et, à nos débits mesurés (section~\ref{sec:refbin}), environ 8 minutes
+d'écriture et 30 minutes d'analyse Python, contre 30\,s de plus en in situ. C'est le cas
+où l'in situ est le plus utile : il donne une information que l'ad-hoc ne peut pas
+obtenir à un coût raisonnable.
+
 \paragraph{Sur les snapshots.} Pour étudier l'effet de la fréquence d'écriture, nous
 avons utilisé le cas $20^3$, qui comporte 600 pas. Nous avons d'abord réalisé une
 exécution de référence en calculant l'analyse in situ à chaque pas. Elle nous permet
@@ -765,11 +837,11 @@ Les deux études vont dans le même sens : l'erreur devient importante au-delà 
 \paragraph{Ce que coûte une analyse plus fréquente.} En ad-hoc, la précision obtenue
 avec 5 à 10 pas d'intervalle demanderait 5 à 10 fois plus de snapshots. En in situ, le
 coût dépend de l'analyse. Pour les sismogrammes, la mise à jour à chaque pas ne coûte que
-0,07\,ms pour toute la simulation. Pour les snapshots, en revanche, nos analyses coûtent
-environ 40\,ms par appel en L (1,2\,s pour 30 appels, tableau~\ref{tab:gpuhote}), soit
-autant qu'un pas de calcul (34\,ms) : les faire à chaque pas doublerait à peu près le
-temps de calcul. Tous les 5 à 10 pas, le surcoût serait de 12 à 24\,\%, pour une erreur
-inférieure à 2\,\% sur le maximum. Nos analyses in situ des snapshots ont été faites
+0,07\,ms pour toute la simulation. Pour les snapshots, en revanche, nos analyses (statistiques et pic
+par nœud) coûtent 24\,ms par appel en L, mesurés à chaque pas (tableau~\ref{tab:chaquepas}),
+soit environ 70\,\% d'un pas de calcul (34\,ms). Tous les 5 à 10 pas, le surcoût serait
+de 7 à 14\,\% du calcul, pour une erreur inférieure à 2\,\% sur le maximum d'après le
+tableau~\ref{tab:granularite}. Nos analyses in situ des snapshots ont été faites
 aux mêmes 30 instants que l'ad-hoc, pour comparer des temps à travail égal.
 
 \subsection{Le gain des slices par rapport à une sortie complète}
@@ -945,8 +1017,8 @@ Plusieurs limites doivent toutefois être prises en compte dans l'interprétatio
 résultats :
 \begin{itemize}
   \item Relectures à chaud (cache non vidé) : l'ad-hoc est sous-estimé.
-  \item Référence en CSV : le gain in situ est probablement surestimé, le binaire seul
-        divisant déjà le temps par 18.
+  \item Référence en CSV : le gain in situ est surestimé, le binaire relu une seule fois
+        divisant déjà le workflow ad-hoc par 21 à 23 (section~\ref{sec:refbin}).
   \item Mesures GPU sur une seule machine (compression sans \code{fsync}) ; mesures CPU
         sur une autre machine : ordre de grandeur seulement.
   \item Python en L mesuré une seule fois ; lecture et calcul séparés pour deux scripts sur trois.
@@ -1563,8 +1635,9 @@ puisque le volume ad-hoc suit $N^3$ alors qu'une statistique fait toujours quelq
 centaines d'octets. Il devient indispensable
 dans deux cas : quand le volume à écrire dépasse ce que le système de fichiers peut
 absorber, comme pour la simulation de 19 milliards de nœuds, et quand l'analyse doit
-porter sur tous les pas de temps : une analyse limitée aux pas sauvegardés (un sur 50)
-sous-estime déjà de 14\,\% en moyenne le maximum d'un signal ponctuel
+porter sur tous les pas de temps : avec un pas sur 50, le pic de chaque nœud est
+sous-estimé de 13\,\% en moyenne et la vitesse du front de 2,5\,\%, alors qu'à chaque pas
+l'in situ retrouve la vitesse du modèle pour environ 70\,\% de calcul en plus
 (section~\ref{sec:granularite}).
 
 \subsection{Flexibilité : ce que l'in situ fait perdre et gagner}
@@ -1600,8 +1673,8 @@ Avec les hypothèses de la section~\ref{sec:scaling} (environ 295 GPU, 10\,400 p
         l'histogramme (bornes fixées par un run d'essai sur un petit maillage), le
         maximum de $|p|$ et l'instant du pic en chaque nœud. Le volume est de quelques
         Ko par analyse, plus 230\,Go une seule fois pour les pics par nœud en binaire.
-        D'après nos mesures, le surcoût serait de 12 à 24\,\%, pour une erreur sur le
-        maximum inférieure à 2\,\% au lieu de 14\,\% avec un pas sur 50. Les
+        D'après nos mesures (24\,ms par analyse en L), le surcoût serait de 7 à 14\,\% du
+        calcul, au lieu d'un pic par nœud sous-estimé de 13\,\% avec un pas sur 50. Les
         sismogrammes, eux, restent mis à jour à chaque pas.
   \item \textbf{Sauvegarder} : tous les sismogrammes, qui restent petits, en binaire ;
         des images P6 de deux ou trois plans, souvent (environ 21\,Mo par image pour
@@ -1628,9 +1701,9 @@ Nos mesures viennent d'une seule machine, un portable avec un seul GPU, et le pa
 une grande simulation repose sur une extrapolation qui ignore les communications entre
 GPU. Les lectures Python sont faites à chaud, ce qui avantage l'ad-hoc. Les analyses
 Python en L n'ont été lancées qu'une fois. Les mesures de compression sont faites sans
-\code{fsync}. Enfin, notre workflow ad-hoc de référence utilise le CSV, qui n'était pas
-le meilleur choix ; une référence en binaire réduirait l'écart avec l'in situ pour le
-temps d'écriture, mais pas pour le volume ni pour la relecture.
+\code{fsync}. Enfin, notre workflow ad-hoc de référence utilisait le CSV, qui n'était pas
+le meilleur choix : la référence binaire, mesurée en section~\ref{sec:refbin}, supprime
+l'écart de temps avec notre in situ actuel, mais pas l'écart de volume.
 
 % =====================================================================
 \section{Conclusion}
@@ -1642,8 +1715,10 @@ complet en CSV coûte environ 95\,\% du temps total ; faire les mêmes analyses 
 divise le temps par 21 sur le plus grand maillage, avec les mêmes résultats. Mais ce
 gain vient surtout du format : contre un ad-hoc binaire relu une seule fois, l'in situ
 n'est plus rapide que s'il n'écrit que des résultats réduits (environ 1,8 fois sans le
-fichier des pics par nœud). Il permet aussi d'analyser plus souvent, là où une analyse limitée aux pas sauvegardés (un sur 50) sous-estime de
-14\,\% en moyenne le maximum d'un signal ponctuel. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
+fichier des pics par nœud). Son avantage le plus net est d'analyser chaque pas : avec un pas sur
+50, l'ad-hoc sous-estime de 13\,\% le pic de chaque nœud et de 2,5\,\% la vitesse du front,
+alors que l'in situ retrouve la vitesse du modèle pour environ 70\,\% de calcul en plus,
+une précision que l'ad-hoc ne pourrait atteindre qu'en écrivant des centaines de Go. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
 compression et les sorties pilotées par la simulation réduisent encore le volume écrit,
 pour un surcoût de quelques pour cent dès qu'on abandonne le CSV, et ce sont les seules
 options réalistes à l'échelle de milliards de nœuds. Le prix à payer est la flexibilité : tout ce qui n'a
@@ -1716,6 +1791,8 @@ Choix du seuil & \code{tp3\_seuils/}, \code{tp3\_seuils\_1sur\_d/} &
   \code{benchmark/bench\_seuils.py} \\
 Référence ad-hoc binaire & \code{campagne\_bin\_20261213\_1926/} &
   \code{analysis/bench\_adhoc\_insitu.py}, \code{analysis/adhoc\_bin\_unepasse.py} \\
+Analyse à chaque pas & \code{chaque\_pas\_20261215\_1327/} &
+  \code{benchmark/campagne\_chaque\_pas.sh}, \code{analysis/analyse\_chaque\_pas.py} \\
 Fréquence du GPU & \code{anomalie\_calcul\_20261213\_2011/} &
   \code{benchmark/anomalie\_calcul.sh}, \code{analysis/anomalie\_calcul.py} \\
 \bottomrule
