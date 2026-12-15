@@ -1204,7 +1204,7 @@ est quant à lui exécuté sur l'hôte.
 
 Nous avons mesuré les temps selon le même protocole que précédemment, sur les tailles S,
 M et L, avec cinq répétitions et sans \code{fsync}. Les résultats sont comparés à ceux
-de la simulation sans sortie : 0,83\,s en S, 6,70\,s en M et 52,1\,s en L. Pour évaluer
+d'un run sans sortie, lancé dans la même campagne (tableau~\ref{tab:compsurcout}). Pour évaluer
 la qualité de la compression, nous reconstruisons les valeurs puis recalculons les
 analyses sur le cas $20^3$, avec 60 snapshots (un tous les 10 pas). Les configurations utilisant moins de 8
 bits sont simulées en Python.
@@ -1520,8 +1520,8 @@ sismogrammes, ad-hoc ou in situ                  & 52,4   & +0,6\,\%     & 0,2\,
 analyses in situ des snapshots, GPU              & 99,1   & +90\,\%$^{*}$ & 2,1\,Go \\
 30 slices                                        & 59,5   & +14\,\%$^{\ddagger}$   & 111\,Mo \\
 30 images P6 sur GPU                             & --     & +0,74\,\%$^{\dagger}$ & 14,5\,Mo \\
-30 snapshots binaires \code{float32}             & 60,2   & +15\,\%      & 8,5\,Go \\
-30 snapshots q8 + RLE                            & 58,7   & +12\,\%      & 1,9\,Go \\
+30 snapshots binaires \code{float32}             & 59,9   & +15\,\%      & 8,5\,Go \\
+30 snapshots q8 + RLE                            & 58,3   & +12\,\%      & 1,9\,Go \\
 7 snapshots déclenchés (CSV)                     & 283,7  & +445\,\%     & 8,7\,Go \\
 déclenchés + arrêt (CSV)                         & 263,7  & +406\,\%     & 8,7\,Go \\
 décision de déclenchement et d'arrêt seule       & --     & $<0{,}001\,\%$ & 0 \\
