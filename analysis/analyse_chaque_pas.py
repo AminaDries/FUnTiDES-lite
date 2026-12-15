@@ -45,7 +45,7 @@ def pics_csv(chemin):
                                "max_abs": "float64", "step_pic": "int64"})
         return (d[["x", "y", "z"]].to_numpy(), d["max_abs"].to_numpy(),
                 d["step_pic"].to_numpy())
-    except ImportError:
+    except Exception:  # pandas absent ou incompatible avec numpy
         a = np.loadtxt(chemin, delimiter=",", skiprows=1, usecols=(0, 1, 2, 3, 4))
         return a[:, :3], a[:, 3], a[:, 4].astype(np.int64)
 

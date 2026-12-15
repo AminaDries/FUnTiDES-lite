@@ -1,0 +1,4 @@
+date : 2026-12-15 13:27
+commit : 7b67cb8a0ca1b175a0df20a4cfb2633554586e15 (integration)
+modifications non commitees : 0 fichier(s)
+GPU : NVIDIA GeForce RTX 5050 Laptop GPU, 8151 MiB, 595.112.07
