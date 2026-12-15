@@ -428,9 +428,20 @@ qui évitent les problèmes de stabilité numérique de la formule $E[X^2] - E[X
 
 L'histogramme nécessite de connaître les bornes à l'avance. À partir d'une première
 exécution, nous les avons fixées à $\pm 2{,}237$, en ajoutant deux classes pour les
-valeurs qui dépassent cet intervalle. Enfin, pour estimer la vitesse du front, la
-simulation conserve pour chaque nœud le maximum de $|p|$ ainsi que le pas auquel il est
-atteint. L'ajustement est réalisé à la fin de la simulation.
+valeurs qui dépassent cet intervalle.
+
+Ces bornes sont les mêmes pour S, M et L, alors que le maximum de $|p|$ augmente avec la
+taille : 2,36 en S, 7,2 en M et 42,4 en L. Au pas du maximum, 99,7\,\% des nœuds tombent
+dans la classe centrale, et 4, 19 et 147 nœuds sortent des bornes. L'histogramme décrit
+donc surtout les valeurs proches de zéro. Cela ne gêne pas la comparaison, puisque l'ad-hoc
+et l'in situ utilisent les mêmes bornes. Pour une étude physique, il faudrait adapter les
+bornes à chaque taille.
+
+Pour estimer la vitesse du front, la simulation conserve pour chaque nœud le maximum de
+$|p|$ et le pas auquel il est atteint. Elle ne fait pas l'ajustement : un script Python relit
+ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitesse n'est donc
+in situ qu'à moitié. Le temps de ce script n'est pas compté dans les temps in situ, et nous
+ne l'avons pas mesuré.
 
 \begin{table}[H]
 \centering
@@ -510,17 +521,18 @@ fichier des pics par nœud (46\,s pour 2\,Go).
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lrrr}
+\begin{tabular}{lrrrr}
 \toprule
-Taille & Analyses GPU (s) & Analyses hôte (s) & Rapport \\
+Taille & Analyses GPU (s) & Analyses hôte (s) & Rapport & Copie GPU$\to$hôte (s) \\
 \midrule
-S & 0,019 & 0,211  & $\times 11$ \\
-M & 0,167 & 1,665  & $\times 10$ \\
-L & 1,197 & 13,117 & $\times 11$ \\
+S & 0,019 & 0,211  & $\times 11$ & 0,064 \\
+M & 0,167 & 1,665  & $\times 10$ & 0,501 \\
+L & 1,197 & 13,117 & $\times 11$ & 3,958 \\
 \bottomrule
 \end{tabular}
-\caption{Les mêmes statistiques sur GPU ou sur l'hôte (56 octets contre 4 octets par
-nœud, soit 258\,Mo en L).}
+\caption{Les mêmes analyses sur GPU (56 octets de résultats) ou sur l'hôte (4 octets lus par
+nœud, soit 258\,Mo en L). La copie GPU$\to$hôte est chronométrée à part : elle n'est pas
+comprise dans les temps d'analyse. Médiane de 5 runs, 30 appels.}
 \label{tab:gpuhote}
 \end{table}
 
@@ -542,16 +554,21 @@ chaque nœud, alors que les statistiques et l'histogramme ne représentent que q
 kilo-octets. Il limite donc le gain sur le volume total, qui reste néanmoins proche de
 $\times 20$.
 
-Le calcul des statistiques sur GPU est 10 à 11 fois plus rapide que sur l'hôte, car la
-réduction Kokkos évite le transfert de l'ensemble du champ. Cet écart se réduit sur le
-workflow complet (112\,s contre 99\,s), les analyses représentant une faible part du
-temps total.
+Les analyses sont 10 à 11 fois plus rapides sur le GPU que sur l'hôte, mais ce facteur ne
+mesure pas le coût du transfert des données. Cette copie est chronométrée à part
+(tableau~\ref{tab:gpuhote}) : elle ne dure que 4,0\,s en taille L, soit environ 30\,\% du
+temps de calcul sur l'hôte. Le facteur compare en réalité deux façons de calculer : le GPU
+traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur le
+workflow complet, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
+pèsent peu dans le temps total.
 
-Ces résultats doivent néanmoins être interprétés avec prudence. Les workflows reposent
-sur deux langages différents, Python et C++, et nos mesures ne distinguent pas
-précisément le temps de lecture des fichiers de celui consacré au calcul. Le gain
-attribuable à l'in situ concerne donc principalement les opérations qu'il permet
-d'éviter : l'écriture, la relecture et les copies de données.
+Ces résultats doivent néanmoins être interprétés avec prudence. Les deux workflows
+reposent sur deux langages différents, Python et C++. Pour deux des trois scripts Python
+(statistiques et histogramme), nous avons mesuré séparément la lecture des fichiers et le
+calcul : en taille L, la lecture prend 263\,s et le calcul 16 à 17\,s, soit 94\,\% du temps
+de chaque script. Pour le script de la vitesse, nous n'avons pas fait cette séparation. Le
+gain de l'in situ vient donc surtout des opérations qu'il permet d'éviter : l'écriture, la
+relecture et les copies de données.
 
 Par ailleurs, les fichiers ont été relus alors qu'ils étaient encore présents dans le
 cache disque, que nous n'avons pas pu vider faute de droits suffisants. Le temps de
@@ -578,7 +595,7 @@ coûte, par snapshot, 33,7\,s d'écriture et 34,4\,s de Python, alors que l'in s
 0,04\,s d'analyse par snapshot. Les scripts Python sont vectorisés avec NumPy, donc
 rapides pour le calcul lui-même. Le temps Python est en réalité dominé par la lecture :
 les scripts des statistiques et de l'histogramme, qui font des calculs très simples,
-prennent chacun 281\,s, c'est-à-dire le temps de relire les 42\,Go. Le script de la
+prennent chacun environ 280\,s, dont 263\,s pour relire les 42\,Go et 16 à 17\,s seulement pour calculer. Le script de la
 vitesse prend 467\,s parce qu'il garde un maximum par nœud sur les 30 fichiers. Si un
 seul script lisait les snapshots une fois pour faire les trois analyses, le Python
 coûterait environ 470\,s au lieu de 1031\,s, et l'in situ resterait environ 15 fois plus
@@ -932,8 +949,9 @@ résultats :
         divisant déjà le temps par 18.
   \item Mesures GPU sur une seule machine (compression sans \code{fsync}) ; mesures CPU
         sur une autre machine : ordre de grandeur seulement.
-  \item Python en L mesuré une seule fois, lecture et analyse non séparées.
-  \item Qualité vérifiée uniquement sur le cas $20^3$ (un run, 60 snapshots) ; les
+  \item Python en L mesuré une seule fois ; lecture et calcul séparés pour deux scripts sur trois.
+  \item Qualité vérifiée uniquement sur le cas $20^3$ (un run, 60 snapshots) ;
+        l'ordre des nœuds et la différence ont aussi été étudiés en taille M (un run). Les
         nombres de bits inférieurs à 8, l'ordre des nœuds et la différence n'existent
         qu'en Python.
 \end{itemize}
@@ -1186,7 +1204,7 @@ est quant à lui exécuté sur l'hôte.
 
 Nous avons mesuré les temps selon le même protocole que précédemment, sur les tailles S,
 M et L, avec cinq répétitions et sans \code{fsync}. Les résultats sont comparés à ceux
-de la simulation sans sortie : 0,83\,s en S, 6,70\,s en M et 52,1\,s en L. Pour évaluer
+d'un run sans sortie, lancé dans la même campagne (tableau~\ref{tab:compsurcout}). Pour évaluer
 la qualité de la compression, nous reconstruisons les valeurs puis recalculons les
 analyses sur le cas $20^3$, avec 60 snapshots (un tous les 10 pas). Les configurations utilisant moins de 8
 bits sont simulées en Python.
@@ -1212,14 +1230,17 @@ de 3,2.
 \toprule
 Mode (surcoût par rapport au run sans sortie) & S & M & L \\
 \midrule
-binaire \code{float32}                     & +11,6\,\% & +10,7\,\% & +15,1\,\% \\
-q8                                         & +11,6\,\% & +4,5\,\%  & +5,1\,\% \\
-q8 + RLE                                   & +18,0\,\% & +10,9\,\% & +11,9\,\% \\
-q16 + RLE                                  & +31,8\,\% & +12,9\,\% & +16,5\,\% \\
-q8 + RLE, quantification sur l'hôte        & +32,7\,\% & +23,8\,\% & +30,5\,\% \\
+binaire \code{float32}                     & +17,1\,\% & +10,9\,\% & +15,0\,\% \\
+\code{f16}                                 & +25,2\,\% & +4,4\,\%  & +5,1\,\% \\
+q8                                         & +15,3\,\% & +4,5\,\%  & +5,2\,\% \\
+q8 + RLE                                   & +22,5\,\% & +11,0\,\% & +12,1\,\% \\
+q16 + RLE                                  & +35,4\,\% & +12,8\,\% & +16,0\,\% \\
+q8 + RLE, quantification sur l'hôte        & +37,1\,\% & +23,5\,\% & +30,4\,\% \\
 \bottomrule
 \end{tabular}
-\caption{Surcoût en temps total (médiane de 5 runs, sans \code{fsync}).}
+\caption{Surcoût en temps total (médiane de 5 runs, sans \code{fsync}). Le run sans sortie
+est mesuré dans la même campagne : 0,80\,s, 6,73\,s et 52,3\,s pour S, M et L.
+L'écart entre minimum et maximum des cinq runs est inférieur à 1\,\% en M et en L, et à 2\,\% en S.}
 \label{tab:compsurcout}
 \end{table}
 
@@ -1235,7 +1256,8 @@ en taille L), le volume total est divisé par 22, coordonnées comprises.
 En taille L, l'écriture au format binaire \code{float32} augmente déjà le temps
 d'exécution d'environ 15\,\% par rapport à une simulation sans sortie. La quantification
 sur 8 bits ramène ce surcoût à 5\,\%, car elle permet d'écrire quatre fois moins de
-données. Le RLE réduit encore le volume, mais son exécution sur l'hôte ajoute 4,4\,s en
+données. Le format \code{f16}, à 2 octets par valeur, a le même surcoût (5\,\%), mais
+ne divise le volume que par 1,8 (coordonnées comprises), contre 3,1 pour q8. Le RLE réduit encore le volume, mais son exécution sur l'hôte ajoute 4,5\,s en
 taille L. Il est donc surtout intéressant lorsque l'économie d'espace disque est
 prioritaire. Pour les petits maillages, le volume de données est trop faible pour que le
 gain compense toujours le coût du codage.
@@ -1281,7 +1303,7 @@ mesuré séparément cette contribution. C'est la dégradation de l'énergie qui
 \code{float32}, la quantification sur 8 bits seule divise le volume par 4 pour +5\,\%
 de temps ; ajouter le RLE le divise par 6,9 pour +12\,\%. Dans les deux cas, l'erreur
 maximale reste de 0,4\,\% du pic et l'énergie change de 0,36\,\%. Sur 16 bits, l'erreur
-devient négligeable, mais le volume n'est divisé que par 3,2 pour +16,5\,\%. En dessous
+devient négligeable, mais le volume n'est divisé que par 3,2 pour +16\,\%. En dessous
 de 8 bits, le volume baisse encore, mais l'énergie devient fausse. Nous retenons donc
 8 bits, avec le RLE quand l'espace disque compte plus que le temps, et sans RLE sinon.
 
@@ -1308,14 +1330,22 @@ RLE n'apporte plus rien dès que ces zéros disparaissent, vers 0,05\,s. Après
 quantification sur 8 bits (orange) ou 16 bits (vert), les petites valeurs sont arrondies
 au même niveau, et le taux décroît lentement avec la propagation de l'onde.
 
-Nous avons également testé en Python, sur le cas $20^3$ avec une quantification sur 8
-bits, deux pistes pour améliorer le RLE. La première consiste à trier les nœuds selon
-leur distance à la source ; elle apporte un gain de 1,2. La seconde consiste à coder la
-différence entre deux snapshots successifs, avec un gain d'environ 5\,\%. Ces résultats
-restent modestes par rapport au facteur de compression de 6,9 déjà obtenu. De plus, le
-tri suppose de connaître la position de la source et de travailler dans un milieu
-homogène. Nous n'avons pas non plus compressé les sismogrammes : avec 600 échantillons,
-le gain obtenu est seulement de 1,16.
+Nous avons refait ces études en taille M, sur GPU (30 snapshots, 8 bits, bornes propres
+à chaque snapshot). Elles contredisent en partie le cas $20^3$.
+
+Trier les nœuds par distance au centre, où se trouve la source, apportait un gain de 1,2
+en $20^3$. En M, cela fait perdre : le facteur du RLE passe de 1,37 à 1,19. Coder la
+différence entre deux snapshots successifs fait aussi perdre (1,25). En revanche, coder la
+différence entre nœuds voisins donne 1,75, soit un gain de 1,28. C'est la meilleure
+méthode testée. Sur 16 bits, ces pistes ne changent presque rien.
+
+Avec des bornes fixes pour toute la simulation, le facteur monte à 22 sur 8 bits. Mais
+l'erreur du pire snapshot atteint 10 fois son maximum (1000\,\%), même si elle ne vaut que
+0,27\,\% du maximum global. Ce gain se paie donc par une perte de précision quand la
+pression est faible. Ces résultats dépendent du maillage : il faut les vérifier sur la
+taille visée.
+
+Nous avons aussi appliqué ce codage aux sismogrammes (7 récepteurs, 1499 échantillons ; script \code{analysis/rle\_sismogrammes.py}). Avec 8 bits, le RLE réduit encore la taille d'un facteur 1,5, soit 6,1 au total par rapport à \code{float32}. Avec 16 bits, il ne sert à rien (facteur entre 0,9 et 1,1 selon la taille). Ce gain n'a de toute façon aucun intérêt, car le fichier des sismogrammes ne fait que 160\,Ko.
 
 \subsection{Sorties pilotées par la simulation}
 
@@ -1657,7 +1687,8 @@ campagne un \code{README} ou un fichier de résumé qui indique le commit mesur�
 \toprule
 Contenu & Données brutes & Script \\
 \midrule
-Référence ad-hoc (TP1), passage à l'échelle & \code{figures/summary.csv}, \code{gpu\_laptop.csv},
+Référence ad-hoc (CSV) & \code{campagne\_gpu\_tp2\_final/} (\code{runs.csv}) & \code{analysis/figure\_reference\_adhoc.py} \\
+Passage à l'échelle & \code{figures/summary.csv}, \code{gpu\_laptop.csv},
   \code{cfl\_laptop.csv} & \code{benchmark/run\_benchmark.py}, \code{plot\_benchmark.py},
   \code{plot\_scaling.py} \\
 Sismogrammes ad-hoc / in situ & \code{sismos\_gpu\_v2/} & \code{figures\_sismos/} \\
@@ -1673,8 +1704,11 @@ Images (coût, CPU/GPU, P3/P6) & \code{images\_gpu\_20261109\_0924/} &
   \code{benchmark/bench\_images.sh}, \code{analysis/figure\_cout\_images.py} \\
 Normalisations des images & \code{images\_norm/} &
   \code{analysis/figure\_normalisations.py}, \code{benchmark/test\_ppm.cpp} \\
-Compression, volume et temps & \code{compression\_gpu\_20261108\_2124/} &
-  \code{benchmark/bench\_compression.sh} \\
+Compression, volume et temps & \code{compression\_gpu\_20261213\_2049/} &
+  \code{benchmark/bench\_compression.sh}, \code{analysis/surcout\_compression.py} \\
+Compression, études du RLE en taille M & \code{etude\_rle\_100\_20261213\_2138/} &
+  \code{benchmark/etude\_rle.sh}, \code{analysis/taux\_rle.py},
+  \code{analysis/ordre\_noeuds.py}, \code{analysis/delta\_rle.py} \\
 Compression, qualité & \code{analysis/resultats\_compression/} & \code{analysis/} \\
 Sorties pilotées & \code{tp3\_sorties\_pilotees/} & \code{benchmark/bench\_tp3.py},
   \code{analysis/plot\_tp3.py} \\
