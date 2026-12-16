@@ -1,2 +1,0 @@
-Sys. de fichiers                  Type blocs de 1K   Utilisé Disponible Uti% Monté sur
-/dev/mapper/ubuntu--vg-ubuntu--lv ext4   980211368 285189992  645155648  31% /
