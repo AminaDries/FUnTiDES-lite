@@ -1128,28 +1128,38 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
                                 double& extractTime, double& writeTime,
                                 double& fsyncTime)
 {
+  // ===== Phase 0 (une seule fois) : liste des noeuds du plan =====
+  // Le parcours de tous les noeuds (cout en N^3) n'est fait qu'a la premiere
+  // sortie ; ensuite on ne lit que les noeuds du plan (cout en N^2).
+  if (!slice_init_done_)
+  {
+    const auto ti = std::chrono::steady_clock::now();
+    int axis = 2;                       // 0 = x, 1 = y, 2 = z
+    if (slice_axis_ == "x") axis = 0;
+    if (slice_axis_ == "y") axis = 1;
+    const float tol = 1e-3f;            // tolérance : 1 mm
+    const int nbNodes = m_mesh->getNumberOfNodes();
+    for (int n = 0; n < nbNodes; n++)
+      if (std::abs(m_mesh->nodeCoord(n, axis) - slice_pos_) <= tol)
+        slice_nodes_.push_back(n);
+    slice_init_done_ = true;
+    slice_init_s_ = std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - ti).count();
+  }
+
   // ===== Phase 1 : extraction (traitement in-situ) =====
 #ifdef USE_KOKKOS
   Kokkos::fence();  // attendre que le calcul soit vraiment fini
 #endif
   auto t0 = std::chrono::steady_clock::now();
 
-  int axis = 2;                       // 0 = x, 1 = y, 2 = z
-  if (slice_axis_ == "x") axis = 0;
-  if (slice_axis_ == "y") axis = 1;
-  const float tol = 1e-3f;            // tolérance : 1 mm
-
   struct Point { double x, y, z, p; };  // un point de la slice
   std::vector<Point> points;            // la liste des points mis de côté
+  points.reserve(slice_nodes_.size());  // une seule allocation par sortie
 
-  const int nbNodes = m_mesh->getNumberOfNodes();
-  for (int n = 0; n < nbNodes; n++)
-  {
-    if (std::abs(m_mesh->nodeCoord(n, axis) - slice_pos_) <= tol)
-      points.push_back({m_mesh->nodeCoord(n, 0), m_mesh->nodeCoord(n, 1),
-                        m_mesh->nodeCoord(n, 2), field(n, i1)});
-  }
-
+  for (const int n : slice_nodes_)
+    points.push_back({m_mesh->nodeCoord(n, 0), m_mesh->nodeCoord(n, 1),
+                      m_mesh->nodeCoord(n, 2), field(n, i1)});
   auto t1 = std::chrono::steady_clock::now();
   extractTime += std::chrono::duration<double>(t1 - t0).count();
 
@@ -1181,15 +1191,13 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
   auto t2 = std::chrono::steady_clock::now();
   writeTime += std::chrono::duration<double>(t2 - t1).count();
 
-  // ===== Phase 3 : fsync (forcer l'écriture réelle sur le disque) =====
-  int fd = ::open(name.str().c_str(), O_WRONLY);
-  if (fd >= 0)
+  // ===== Phase 3 : fsync, seulement avec --fsync 
+  if (opt_.fsync_snapshots)
   {
-    ::fsync(fd);
-    ::close(fd);
+    syncFile(name.str());
+    fsyncTime += std::chrono::duration<double>(
+                     std::chrono::steady_clock::now() - t2).count();
   }
-  auto t3 = std::chrono::steady_clock::now();
-  fsyncTime += std::chrono::duration<double>(t3 - t2).count();
 
   return bytes;
 }
@@ -1410,11 +1418,14 @@ std::size_t SEMproxy::saveSliceImage(int timestep, const arrayReal& field)
   const auto t2 = std::chrono::steady_clock::now();
   image_write_s_ += std::chrono::duration<double>(t2 - tw).count();
   
-  // --- 5. fsync ---
-  syncFile(name.str());
-  image_fsync_s_ += std::chrono::duration<double>(
-                        std::chrono::steady_clock::now() - t2).count();
-
+  // --- 5. fsync : seulement avec --fsync
+  if (opt_.fsync_snapshots)
+  {
+    syncFile(name.str());
+    image_fsync_s_ += std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - t2).count();
+  }
+ 
   image_count_++;
   return bytes;
 }
@@ -1462,7 +1473,8 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
             "planned_steps,stop_check_time_s,"
             "slice_image,image_format,image_norm,image_width,image_height,"
             "image_init_s,image_extract_s,image_write_s,image_fsync_s,"
-            "image_count,image_bytes,image_mode,image_copy_s,total_time_s,threshold_dref\n";
+            "image_count,image_bytes,image_mode,image_copy_s,total_time_s,threshold_dref,"
+            "slice_init_s\n";
   }
   file << std::setprecision(9) << opt_.ex << ',' << opt_.ey << ',' << opt_.ez
        << ',' << opt_.order << ',' << m_mesh->getNumberOfNodes() << ','
@@ -1498,7 +1510,7 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
        << std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                         kProgramStart)
               .count()
-       << ',' << opt_.threshold_dref << '\n';
+       << ',' << opt_.threshold_dref << ',' << slice_init_s_ << '\n';
 }
 
 // Initialize arrays
