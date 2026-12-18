@@ -84,9 +84,10 @@ par 17 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments
 millions de nœuds), avec les mêmes résultats à l'arrondi près. Mais contre une
 référence ad-hoc équitable, en binaire et relue une seule fois, ce gain de temps
 disparaît, et l'in situ devient même plus lent (120\,s contre 96\,s en L) : le gain
-venait presque entièrement du format CSV. L'in situ garde un volume 4 fois plus petit,
-et serait environ 1,8 fois plus rapide sans le fichier des pics par nœud qu'il écrit
-encore en texte puis relit en Python. Son vrai
+venait presque entièrement du format CSV. En cause, le fichier des pics par
+nœud (2\,Go en L) qu'il écrivait puis relisait en Python. Une fois la régression de
+vitesse faite dans la simulation, il n'écrit plus que 10\,Ko et devient 1,7 fois plus
+rapide que l'ad-hoc binaire (56\,s contre 96\,s en L, même campagne). Son vrai
 avantage est ailleurs : il peut analyser chaque pas de temps, alors que l'ad-hoc ne voit
 le champ qu'aux pas sauvegardés. Avec un pas sur 50, le pic de $|p|$ de chaque nœud est
 sous-estimé de 13\,\% en moyenne et la vitesse du front de 2,5\,\% ; à chaque pas, l'in
@@ -465,8 +466,12 @@ deux classes hors bornes.
 
 Pour estimer la vitesse du front, la simulation conserve pour chaque nœud le maximum de
 $|p|$ et le pas auquel il est atteint. Elle ne fait pas l'ajustement : un script Python relit
-ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitesse n'est donc
-in situ qu'à moitié. Le script ad-hoc CSV (\code{vitesse\_front.py}) utilise encore notre
+ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitesse n'était donc
+in situ qu'à moitié. Pour corriger ce point, la régression est maintenant aussi faite
+dans la simulation, à la fin, sur les pics déjà en mémoire, avec la même méthode
+(option \code{--no-insitu-vel-file}, qui n'écrit plus le fichier ; mesures en
+section~\ref{sec:refbin}). Les tableaux~\ref{tab:snap} à~\ref{tab:gpuhote} gardent
+l'ancienne version, avec le fichier. Le script ad-hoc CSV (\code{vitesse\_front.py}) utilise encore notre
 première régression, $r = f(t)$ sur tous les nœuds ; la comparaison des vitesses à
 méthode égale est faite avec la référence binaire (section~\ref{sec:refbin}), dont le
 script reprend la régression de l'in situ ($t = f(r)$ par couches de 25\,m, $r < 600$\,m). Ce script prend 0,4\,s en S, 2,6\,s en M et 21,7\,s en L (un run par taille, fichier
@@ -676,44 +681,59 @@ du gain vient de l'in situ lui-même, nous avons mesuré le meilleur workflow ad
 nous pouvions écrire : snapshots binaires (\code{float32}, coordonnées écrites une seule
 fois) et un seul script Python qui lit chaque snapshot une fois et fait les trois
 analyses pendant cette lecture (\code{analysis/adhoc\_bin\_unepasse.py}), avec la même
-régression de vitesse que l'in situ. Les modes « sans sortie », « ad-hoc binaire » et
-« in situ » ont été mesurés dans la même campagne (5 runs, CUDA 13.5).
+régression de vitesse que l'in situ. Nous avons mesuré deux versions de l'in situ : celle des
+tableaux précédents, qui écrit le fichier des pics puis le relit en Python
+(campagne du 13/12), et la version finale, qui fait la régression dans la simulation
+(campagne \code{campagne\_fit\_20261218}, avec dans la même campagne une exécution sans
+sortie et l'ad-hoc binaire ; 5 runs, CUDA 13.5).
 
 \begin{table}[H]
 \centering
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{lrrrrrrr}
 \toprule
- & \multicolumn{3}{c}{Workflow complet (s)} & \multicolumn{3}{c}{Volume écrit} \\
-\cmidrule(lr){2-4}\cmidrule(lr){5-7}
-Taille & Ad-hoc CSV & Ad-hoc binaire & In situ & CSV & Binaire & In situ \\
+ & \multicolumn{4}{c}{Workflow complet (s)} & \multicolumn{3}{c}{Volume écrit} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-8}
+ & Ad-hoc & Ad-hoc & In situ & In situ & & & In situ \\
+Taille & CSV & binaire & + fichier & final & Binaire & + fichier & final \\
 \midrule
-S & 36,8 & 1,58 & 1,94  & 716\,Mo  & 136\,Mo  & 33\,Mo \\
-M & 261  & 12,4 & 15,1  & 5,4\,Go  & 1,07\,Go & 260\,Mo \\
-L & 2091 & 95,6 & 120,4 & 41,8\,Go & 8,5\,Go  & 2,06\,Go \\
+S & 36,8 & 1,58 & 1,94  & 0,86 & 136\,Mo  & 33\,Mo   & 10\,Ko \\
+M & 261  & 12,5 & 15,1  & 7,15 & 1,07\,Go & 260\,Mo  & 10\,Ko \\
+L & 2091 & 95,9 & 120,4 & 56,0 & 8,5\,Go  & 2,06\,Go & 10\,Ko \\
 \bottomrule
 \end{tabular}
 \caption{Workflow complet (simulation et analyses), médiane de 5 runs ; l'écart entre
 minimum et maximum est inférieur à 2\,\% en M et en L, et atteint 14\,\% en S, où les
 temps sont très courts.
-Ad-hoc binaire = simulation + script Python en une passe. In situ = simulation + script
-de vitesse (mesuré à part, un run). La colonne CSV vient de la campagne du
-tableau~\ref{tab:snap}.}
+Ad-hoc binaire = simulation + script Python en une passe. In situ + fichier =
+simulation qui écrit les pics par nœud + script de vitesse (mesuré à part, un run ;
+campagne du 13/12). In situ final = régression faite dans la simulation, sans fichier.
+Ad-hoc binaire et in situ final viennent de la même campagne
+(\code{campagne\_fit\_20261218}) ; la colonne CSV (41,8\,Go écrits) vient de la campagne
+du tableau~\ref{tab:snap}.}
 \label{tab:refbin}
 \end{table}
 
 \paragraph{Ce que montre la référence binaire.} Passer du CSV au binaire divise le
 workflow ad-hoc par 21 à 23 : \textbf{presque tout le gain que nous attribuions à l'in
-situ venait du format}. Contre la référence binaire, l'in situ actuel est plus
-lent de 22 à 26\,\% (120,4\,s contre 95,6\,s en L) ; il écrit seulement 4 fois moins de
-données. La raison est que notre in situ écrit lui aussi un gros fichier : les pics de
-tous les nœuds, en texte (2\,Go et 45\,s en L), puis les relit en Python pour la vitesse
-(21,7\,s). Avec une régression faite dans la simulation, sans ce fichier, l'in situ
-prendrait environ 53,6\,s en L (98,7\,s de simulation moins 45,1\,s d'écriture), soit
-un gain de 1,8 à 1,9 sur l'ad-hoc binaire en S, M et L, et quelques Ko de résultats.
-C'est une estimation : nous n'avons pas implémenté cette régression.
-Les deux workflows trouvent la même vitesse (1461,5 et 1462\,m/s en L).
+situ venait du format}. Contre la référence binaire, l'in situ des tableaux
+précédents est plus lent de 22 à 26\,\% (120,4\,s contre 95,6\,s en L) ; il écrit
+seulement 4 fois moins de données. La raison est qu'il écrit lui aussi un gros fichier :
+les pics de tous les nœuds, en texte (2\,Go et 45\,s en L), puis les relit en Python pour
+la vitesse (21,7\,s).
+
+\paragraph{L'in situ final.} En faisant la régression dans la simulation, sur les pics
+déjà en mémoire, l'in situ n'écrit plus que les statistiques et l'histogramme (10\,Ko).
+Il devient 1,7 à 1,8 fois plus rapide que l'ad-hoc binaire mesuré dans la même campagne
+(56,0\,s contre 95,9\,s en L, 7,15 contre 12,5\,s en M, 0,86 contre 1,58\,s en S), et
+environ 37 fois plus rapide que la référence CSV. Son surcoût par rapport à la
+simulation sans sortie (52,4\,s en L) n'est plus que de 5 à 7\,\% : 1,2\,s d'analyses,
+0,3\,s pour rapatrier les pics une fois à la fin, et 1,9\,s pour la régression. Celle-ci
+est une boucle séquentielle sur l'hôte, sur les 64,5 millions de nœuds ; faite sur le
+GPU, elle coûterait sans doute beaucoup moins. La vitesse trouvée est la même que celle
+du script binaire (1461,5\,m/s en L, 1461,8 en M, 1463,2 en S), et notre estimation
+précédente (environ 54\,s en L) est confirmée.
 
 Le script binaire montre aussi ce qui reste côté Python : en L, la lecture ne prend
 plus que 1,2\,s (fichiers encore dans le cache), et les analyses en NumPy 33\,s,
@@ -1097,7 +1117,8 @@ dans un petit tableau copié ensuite.
 \paragraph{Snapshots.} L'approche in situ est adaptée aux analyses définies à l'avance
 et calculables au fil de la simulation. Sur GPU, elle est environ 17 fois plus rapide
 que l'approche ad-hoc en CSV, mais plus lente que l'ad-hoc binaire tant qu'elle écrit le
-fichier des pics par nœud (section~\ref{sec:refbin}), et réduit le volume de données d'un facteur 20 à 22. Sur CPU, le
+fichier des pics par nœud ; avec la régression faite dans la simulation, elle est 1,7 fois
+plus rapide que l'ad-hoc binaire (section~\ref{sec:refbin}). Elle réduit le volume de données d'un facteur 20 à 22. Sur CPU, le
 gain de temps tombe à $\times 2$, mais la réduction du volume reste comparable.
 
 La compression (section~\ref{sec:compression}) complète ces gains : la quantification
@@ -1114,8 +1135,8 @@ définies. Les deux approches sont ainsi complémentaires.
 À l'échelle de $19 \cdot 10^9$ nœuds, l'extrapolation donne environ 12\,To de CSV, contre
 0,3\,To avec la quantification et le RLE. Cette dernière estimation reste toutefois
 conditionnée au maintien du facteur de compression mesuré. Les résultats in situ
-représenteraient également environ 0,6\,To en CSV (230\,Go en binaire),
-principalement à cause du fichier des pics par nœud. Nous privilégierions donc une approche mixte : calculer les statistiques et
+représenteraient environ 0,6\,To en CSV (230\,Go en binaire) si l'on écrivait encore
+le fichier des pics par nœud ; avec la régression faite dans la simulation, quelques Ko. Nous privilégierions donc une approche mixte : calculer les statistiques et
 l'histogramme en in situ, traiter les pics par tranches et conserver quelques snapshots
 quantifiés sur 8 bits pour les analyses a posteriori.
 
@@ -1772,6 +1793,7 @@ aucune sortie (référence)                        & 52,1   & --           & 0 \
 sismogrammes, ad-hoc ou in situ                  & 52,4   & +0,6\,\%     & 0,2\,Mo \\
 30 snapshots CSV (ad-hoc, sans l'analyse Python) & 1060,4 & +1935\,\%$^{\ddagger}$ & 41,8\,Go \\
 analyses in situ des snapshots, GPU (sans le script de vitesse) & 99,1   & +90\,\%$^{*}$ & 2,1\,Go \\
+analyses in situ, régression dans la simulation  & 56,0   & +6,8\,\%$^{\dagger}$ & 10\,Ko \\
 30 slices                                        & 54,4   & +3,8\,\%$^{\dagger}$   & 111\,Mo \\
 30 images P6 sur GPU                             & 52,7   & +0,6\,\%$^{\dagger}$  & 14,5\,Mo \\
 30 snapshots binaires \code{float32}             & 59,9   & +15\,\%      & 8,5\,Go \\
@@ -1785,8 +1807,9 @@ décision de déclenchement et d'arrêt seule       & --     & $<0{,}001\,\%$ & 
 Volumes binaires coordonnées comprises.
 $^{*}$~dont 88\,\% pour écrire le fichier des pics par nœud ; les analyses seules
 coûtent 2,5\,\%. $^{\dagger}$~surcoût mesuré contre une exécution sans sortie de la même campagne
-(\code{images\_gpu\_v3}, référence 52,37\,s ; tableaux~\ref{tab:slicesv3}
-et~\ref{tab:surcoutimages}). $^{\ddagger}$~temps total du processus ; en rapportant
+(\code{images\_gpu\_v3}, référence 52,37\,s, tableaux~\ref{tab:slicesv3}
+et~\ref{tab:surcoutimages} ; \code{campagne\_fit\_20261218}, référence 52,39\,s,
+section~\ref{sec:refbin}). $^{\ddagger}$~temps total du processus ; en rapportant
 l'écriture au temps de calcul (tableau~\ref{tab:slices}), on obtient +1983\,\%. L'écart
 vient du calcul, plus rapide quand il y a des sorties.}
 \label{tab:surcout}
@@ -1810,8 +1833,9 @@ flexibilité. Il devient rentable dès que les données brutes sont beaucoup plu
 volumineuses que le résultat utile : pour les snapshots, il divise le temps par 17
 contre notre référence CSV. Contre une référence binaire relue une seule fois, l'in situ
 devient plus lent tant qu'il écrit lui-même un gros fichier (les pics par
-nœud), et vaut environ 1,8 sans ce fichier (section~\ref{sec:refbin}) : l'in situ ne
-gagne du temps que s'il remplace vraiment l'écriture par des résultats réduits. Le
+nœud), et 1,7 fois plus rapide quand il fait la régression sur place
+(section~\ref{sec:refbin}) : l'in situ ne gagne du temps que s'il remplace vraiment
+l'écriture par des résultats réduits. Le
 volume, lui, reste divisé par 4 à 20, et l'écart grandit comme le nombre de nœuds,
 puisque le volume ad-hoc suit $N^3$ alors qu'une statistique fait toujours quelques
 centaines d'octets. Il devient indispensable
@@ -1854,7 +1878,8 @@ Avec les hypothèses de la section~\ref{sec:scaling} (environ 295 GPU, 10\,400 p
   \item \textbf{Calculer en in situ, tous les 5 à 10 pas} : les statistiques du champ,
         l'histogramme (bornes fixées par un run d'essai sur un petit maillage), le
         maximum de $|p|$ et l'instant du pic en chaque nœud. Le volume est de quelques
-        Ko par analyse, plus 230\,Go une seule fois pour les pics par nœud en binaire.
+        Ko par analyse ; la vitesse du front est ajustée dans la simulation, sans écrire
+        les pics par nœud (230\,Go en binaire à cette échelle).
         D'après nos mesures (24\,ms par analyse en L), le surcoût serait de 7 à 14\,\% du
         calcul, au lieu d'un pic par nœud sous-estimé de 13\,\% avec un pas sur 50. Les
         sismogrammes, eux, restent mis à jour à chaque pas.
@@ -1889,8 +1914,9 @@ campagnes (dont \code{campagne\_gpu\_tp2\_final}) indiquent
 dossier de build ; les runs ont bien eu lieu sur GPU. Le script lit maintenant le build
 de l'exécutable lancé, et les campagnes depuis le 13/12/2026 indiquent \code{ON}. Les mesures de compression sont faites sans
 \code{fsync}. Enfin, notre workflow ad-hoc de référence utilisait le CSV, qui n'était pas
-le meilleur choix : la référence binaire, mesurée en section~\ref{sec:refbin}, est plus
-rapide que notre in situ actuel, qui garde seulement l'avantage du volume.
+le meilleur choix : contre la référence binaire, mesurée en section~\ref{sec:refbin},
+l'in situ n'est plus rapide qu'une fois la régression faite dans la simulation, et de
+1,7 fois seulement, au lieu de 17 contre le CSV.
 
 % =====================================================================
 \section{Conclusion}
@@ -1901,8 +1927,9 @@ volumineuses que ce qu'on veut en retenir. Dans notre simulation, écrire le cha
 complet en CSV coûte environ 95\,\% du temps total ; faire les mêmes analyses en in situ
 divise le temps par 17 sur le plus grand maillage, avec les mêmes résultats. Mais ce
 gain vient surtout du format : contre un ad-hoc binaire relu une seule fois, l'in situ
-n'est plus rapide que s'il n'écrit que des résultats réduits (environ 1,8 fois sans le
-fichier des pics par nœud). Son avantage le plus net est d'analyser chaque pas : avec un pas sur
+n'est plus rapide que s'il n'écrit que des résultats réduits : 1,7 fois plus rapide une
+fois la régression de vitesse faite dans la simulation, contre 26\,\% plus lent quand il
+écrivait encore le fichier des pics par nœud. Son avantage le plus net est d'analyser chaque pas : avec un pas sur
 50, l'ad-hoc sous-estime de 13\,\% le pic de chaque nœud et de 2,5\,\% la vitesse du front,
 alors que l'in situ retrouve la vitesse du modèle pour environ 70\,\% de calcul en plus,
 une précision que l'ad-hoc ne pourrait atteindre qu'en écrivant des centaines de Go. Pour les sismogrammes, déjà petits, l'in situ n'apporte rien. Les images, la
@@ -1980,6 +2007,9 @@ Sorties pilotées & \code{tp3\_sorties\_pilotees/} & \code{benchmark/bench\_tp3.
   \code{analysis/plot\_tp3.py} \\
 Choix du seuil & \code{tp3\_seuils/}, \code{tp3\_seuils\_1sur\_d/} &
   \code{benchmark/bench\_seuils.py} \\
+In situ final (régression dans la simulation) et ad-hoc binaire &
+  \code{campagne\_fit\_20261218/} & \code{analysis/bench\_adhoc\_insitu.py} (mode
+  \code{insitu\_fit}) \\
 Référence ad-hoc binaire & \code{campagne\_bin\_20261213\_1926/} &
   \code{analysis/bench\_adhoc\_insitu.py}, \code{analysis/adhoc\_bin\_unepasse.py} \\
 Temps du script de vitesse, test du récepteur au bord & \code{vitesse\_python/} (README) & \code{analysis/vitesse\_insitu.py} \\
