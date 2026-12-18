@@ -47,3 +47,13 @@ Le solveur affiche au lancement l'espace mémoire des tampons in situ du mode de
 seul), et non `CudaUVMSpace`, malgré `Kokkos_ENABLE_CUDA_UVM=ON`. Le gain de l'histogramme
 (910 s → 0,06 s en M) vient de l'histogramme local par équipe (`HistogramTeam`, commit
 `7777beb`), pas de ce placement : déplacer seulement les tampons n'avait rien changé.
+
+## Note sur `meta.json`
+
+Les `meta.json` de cette campagne indiquent `Kokkos_ENABLE_CUDA: OFF` et OpenMP `ON`.
+C'est une erreur de métadonnées : `bench_adhoc_insitu.py` lisait alors le `CMakeCache`
+de `build-kokkos` (valeur par défaut de `--build-dir`) au lieu de celui de
+`build-release`, dont l'exécutable a été lancé. Les runs ont bien eu lieu sur GPU
+(GPU RTX 5050 noté dans chaque `resume.md`, temps de calcul de 52 s en L contre plusieurs minutes sur CPU). Le script déduit
+maintenant le dossier de build de `--exe` ; les campagnes à partir du 13/12/2026
+(ex. `campagne_bin_20261213_1926`) indiquent `Kokkos_ENABLE_CUDA: ON`.

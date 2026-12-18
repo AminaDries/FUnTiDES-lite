@@ -83,7 +83,7 @@ le temps de calcul. Faire les mêmes analyses pendant la simulation divise le te
 par 17 et le volume écrit par 20 sur le plus grand maillage ($200^3$ éléments, 64,5
 millions de nœuds), avec les mêmes résultats à l'arrondi près. Mais contre une
 référence ad-hoc équitable, en binaire et relue une seule fois, ce gain de temps
-disparaît, et l'in situ devient même plus lent (96\,s contre 120\,s en L) : le gain
+disparaît, et l'in situ devient même plus lent (120\,s contre 96\,s en L) : le gain
 venait presque entièrement du format CSV. L'in situ garde un volume 4 fois plus petit,
 et serait environ 1,8 fois plus rapide sans le fichier des pics par nœud qu'il écrit
 encore en texte puis relit en Python. Son vrai
@@ -419,6 +419,7 @@ augmente avec la taille du problème. C'est cette limitation que nous cherchons 
 avec l'approche in situ.
 
 \subsection{Snapshots : analyses choisies et classement}
+\label{sec:snapchoix}
 
 Nous avons retenu trois analyses portant sur l'ensemble du champ de pression. La
 première regroupe les statistiques calculées pour chaque snapshot (minimum, maximum,
@@ -606,7 +607,7 @@ Les analyses sont 10 à 11 fois plus rapides sur le GPU que sur l'hôte, mais ce
 mesure pas le coût du transfert des données. Cette copie est chronométrée à part
 (tableau~\ref{tab:gpuhote}) : elle ne dure que 4,0\,s en taille L, soit environ 30\,\% du
 temps de calcul sur l'hôte. Le facteur compare en réalité deux façons de calculer : le GPU
-traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur le
+traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur la
 simulation complète, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
 pèsent peu dans le temps total. Si les boucles hôte étaient parallélisées, le facteur
 de calcul diminuerait, mais la copie resterait : à elle seule, elle prend 4,0\,s en L,
@@ -1094,7 +1095,8 @@ est le même dans les deux workflows. Il faudrait plutôt extraire les valeurs s
 dans un petit tableau copié ensuite.
 \paragraph{Snapshots.} L'approche in situ est adaptée aux analyses définies à l'avance
 et calculables au fil de la simulation. Sur GPU, elle est environ 17 fois plus rapide
-que l'approche ad-hoc en CSV et réduit le volume de données d'un facteur 20 à 22. Sur CPU, le
+que l'approche ad-hoc en CSV, mais plus lente que l'ad-hoc binaire tant qu'elle écrit le
+fichier des pics par nœud (section~\ref{sec:refbin}), et réduit le volume de données d'un facteur 20 à 22. Sur CPU, le
 gain de temps tombe à $\times 2$, mais la réduction du volume reste comparable.
 
 La compression (section~\ref{sec:compression}) complète ces gains : la quantification
@@ -1866,14 +1868,19 @@ Avec les hypothèses de la section~\ref{sec:scaling} (environ 295 GPU, 10\,400 p
         l'extraction d'une slice est passée de 230 à 2,2\,ms en L.
 \end{itemize}
 Ce choix garde des analyses fréquentes et précises, une vue visuelle continue, et quelques
-champs complets aux instants utiles, pour quelques To au lieu de 16 à 86\,To.
+champs complets aux instants utiles, pour quelques To au lieu de 12 à 86\,To.
 
 \subsection{Limites de nos mesures}
 
 Nos mesures viennent d'une seule machine, un portable avec un seul GPU, et le passage à
 une grande simulation repose sur une extrapolation qui ignore les communications entre
 GPU. Les lectures Python sont faites à chaud, ce qui avantage l'ad-hoc. Les analyses
-Python en L n'ont été lancées qu'une fois. Les mesures de compression sont faites sans
+Python en L n'ont été lancées qu'une fois. Les bornes de l'histogramme sont les mêmes
+pour S, M et L (section~\ref{sec:snapchoix}). Les \code{meta.json} des premières
+campagnes (dont \code{campagne\_gpu\_tp2\_final}) indiquent
+\code{Kokkos\_ENABLE\_CUDA: OFF}, parce que le script lisait le CMake d'un autre
+dossier de build ; les runs ont bien eu lieu sur GPU. Le script lit maintenant le build
+de l'exécutable lancé, et les campagnes depuis le 13/12/2026 indiquent \code{ON}. Les mesures de compression sont faites sans
 \code{fsync}. Enfin, notre workflow ad-hoc de référence utilisait le CSV, qui n'était pas
 le meilleur choix : la référence binaire, mesurée en section~\ref{sec:refbin}, est plus
 rapide que notre in situ actuel, qui garde seulement l'avantage du volume.
@@ -1954,7 +1961,8 @@ Images et slices corrigées (surcoût contre une exécution sans sortie, CPU/GPU
   \code{analysis/figure\_cout\_images.py} \\
 Images, campagne avec fsync & \code{images\_gpu\_20261109\_0924/} &
   \code{benchmark/bench\_images.sh} \\
-Normalisations des images & \code{images\_norm/} &
+Normalisations des images & \code{images\_norm/},
+  \code{images\_gpu\_20261109\_0924/M/} (local) &
   \code{analysis/figure\_normalisations.py}, \code{benchmark/test\_ppm.cpp} \\
 Compression, volume et temps & \code{compression\_gpu\_20261213\_2049/} &
   \code{benchmark/bench\_compression.sh}, \code{analysis/surcout\_compression.py} \\
