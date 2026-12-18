@@ -295,7 +295,10 @@ analyses Python en L n'ont été lancées qu'une fois, à cause de leur durée (
 
 Le workflow ad-hoc écrit le champ de pression complet tous les 50 pas, dans un fichier
 CSV par snapshot (\code{x,y,z,pressure} pour chaque nœud), et les sismogrammes à la fin
-de la simulation (\code{seismos.csv}). La pression aux récepteurs est interpolée à partir
+de la simulation (\code{seismos.csv}). Sans option, l'application écrit ces
+sismogrammes dans \code{seismos/} et l'annonce au démarrage ; toutes nos exécutions
+« sans sortie » passent \code{--no-seismos}, et le \code{fsync} final n'est fait qu'avec
+l'option \code{--fsync}. La pression aux récepteurs est interpolée à partir
 des 27 nœuds de l'élément qui les contient. Des scripts Python
 (\code{visualisation/}) affichent une coupe du champ et les sismogrammes. Nous avons
 choisi le CSV parce qu'il est lisible et se charge directement avec NumPy. Ce choix a
@@ -452,7 +455,11 @@ taille : 2,36 en S, 7,2 en M et 42,4 en L. Au pas du maximum, 99,7\,\% des nœud
 dans la classe centrale, et 4, 19 et 147 nœuds sortent des bornes. L'histogramme décrit
 donc surtout les valeurs proches de zéro. Cela ne gêne pas la comparaison, puisque l'ad-hoc
 et l'in situ utilisent les mêmes bornes. Pour une étude physique, il faudrait adapter les
-bornes à chaque taille.
+bornes à chaque taille, à partir du minimum et du maximum donnés par les statistiques in
+situ. Le découpage uniforme est lui aussi mal adapté à une distribution aussi concentrée
+autour de zéro : des classes logarithmiques en $|p|$ (avec le signe à part), ou plus
+fines près de zéro, décriraient à la fois les nœuds au repos et le front, en gardant les
+deux classes hors bornes.
 
 Pour estimer la vitesse du front, la simulation conserve pour chaque nœud le maximum de
 $|p|$ et le pas auquel il est atteint. Elle ne fait pas l'ajustement : un script Python relit
