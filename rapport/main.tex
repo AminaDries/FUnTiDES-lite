@@ -1573,7 +1573,7 @@ au même niveau, et le taux décroît lentement avec la propagation de l'onde.
 Nous avons refait ces études en taille M, sur GPU (30 snapshots, 8 bits, bornes propres
 à chaque snapshot). Elles contredisent en partie le cas $20^3$.
 
-Trier les nœuds par distance au centre, où se trouve la source, apportait un gain de 1,2
+Trier les nœuds par distance au centre du domaine apportait un gain de 1,2
 en $20^3$. En M, cela fait perdre : le facteur du RLE passe de 1,37 à 1,19. Coder la
 différence entre deux snapshots successifs fait aussi perdre (1,25). En revanche, coder la
 différence entre nœuds voisins donne 1,75, soit un gain de 1,28. C'est la meilleure
