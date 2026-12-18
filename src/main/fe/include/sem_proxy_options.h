@@ -64,6 +64,7 @@ class SemProxyOptions
   std::string insitu_hist_file = "insitu_hist.csv";
   bool insitu_vel = false;
   std::string insitu_vel_file = "insitu_vel.csv";
+  bool insitu_vel_nofile = false;  // regression faite en fin de simulation, sans ecrire les pics
   bool fsync_snapshots = false;
   bool no_seismos = false;                             // reference : pas de sismos
   // TP3 : snapshot declenche quand le front d'onde atteint un recepteur
@@ -219,6 +220,9 @@ class SemProxyOptions
         cxxopts::value<bool>(o.insitu_vel))(
         "insitu-vel-file", "CSV file where per-node peaks are written",
         cxxopts::value<std::string>(o.insitu_vel_file))(
+        "no-insitu-vel-file",
+        "Do not write the per-node peaks file (the front velocity is fitted in-situ at the end)",
+        cxxopts::value<bool>(o.insitu_vel_nofile))(
         "fsync", "fsync each output file (snapshots, seismograms and in-situ results)",
         cxxopts::value<bool>(o.fsync_snapshots))(
         "insitu-sismos", "Compute seismogram statistics in-situ (streaming)",

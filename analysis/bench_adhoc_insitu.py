@@ -45,7 +45,9 @@ RECEIVERS = "1200,1000,1000\n1500,1000,1000\n1000,1600,1000\n"
 
 # adhoc_bin : reference ad-hoc optimisee (snapshots binaires float32, un seul script
 # Python qui relit chaque snapshot une fois) ; voir analysis/adhoc_bin_unepasse.py
-MODES = ["sans", "adhoc", "adhoc_fsync", "adhoc_bin", "insitu", "insitu_fsync", "insitu_host"]
+# insitu_fit : vitesse ajustee dans la simulation, sans ecrire le fichier des pics
+MODES = ["sans", "adhoc", "adhoc_fsync", "adhoc_bin", "insitu", "insitu_fit", "insitu_fsync",
+         "insitu_host"]
 MODES_DEFAUT = ["sans", "adhoc", "adhoc_fsync", "insitu", "insitu_fsync"]
 
 # colonnes de metrics.csv recopiees dans runs.csv
@@ -54,7 +56,7 @@ COLONNES_METRICS = [
     "compute_time_s", "snapshot_write_time_s", "snapshot_sync_time_s",
     "snapshot_count", "snapshot_bytes", "max_rss_kb", "seismo_write_time_s",
     "insitu_stats_s", "insitu_hist_s", "insitu_vel_s", "insitu_write_s", "snapshot_copy_s", "insitu_copy_s",
-    "total_time_s",
+    "total_time_s", "vel_fit_s", "vel_fit_m_s",
 ]
 COLONNES_PY = ["py_stats_s", "py_hist_s", "py_vel_s", "py_total_s",
                "py_read_s", "py_analysis_s", "py_vitesse_m_s"]
@@ -202,6 +204,8 @@ def une_execution(args, ex, label, mode, run, dossier, fichier_rcv, froid):
                 "--insitu-vel-file", f_vel]
     if mode == "insitu_host":
         cmd += ["--insitu-mode", "host"]
+    if mode == "insitu_fit":
+        cmd += ["--no-insitu-vel-file"]
     if mode.endswith("fsync"):
         cmd += ["--fsync"]
 
@@ -289,6 +293,7 @@ def ecrire_resume(toutes, meta, chemin):
         ("snapshot_sync_time_s", "dont fsync (s)"),
         ("insitu_stats_s", "in-situ stats (s)"), ("insitu_hist_s", "in-situ hist (s)"),
         ("insitu_vel_s", "in-situ vitesse (s)"), ("insitu_write_s", "ecriture in-situ (s)"), ("snapshot_copy_s", "copie GPU->hote snapshots (s)"), ("insitu_copy_s", "copie GPU->hote in-situ (s)"),
+        ("vel_fit_s", "regression vitesse in-situ (s)"), ("vel_fit_m_s", "vitesse in-situ (m/s)"),
         ("py_total_s", "Python ad-hoc (s)"),
         ("py_read_s", "dont lecture (s)"), ("py_analysis_s", "dont analyses (s)"),
     ]

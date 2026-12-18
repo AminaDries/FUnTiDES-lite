@@ -194,9 +194,9 @@ L & $200^3$ & 64,5\,M & 2 & 0,001 & 1499 & 30 (tous les 50 pas) \\
 \end{table}
 
 Ces configurations sont les mêmes d'un bout à l'autre du projet. La plus petite taille
-est $N = 50$ parce qu'en dessous, le GPU n'a pas assez de travail : le coût par nœud
-et par pas vaut 2,5\,ns pour $N = 25$, et se stabilise à 0,5\,ns à partir de $N = 50$
-(section~\ref{sec:scaling}). La plus grande, $N = 200$, est la plus grande pour laquelle
+est $N = 50$ parce qu'en dessous, le calcul est trop court pour être bien mesuré : à
+$N = 25$, il ne dure que 5\,ms pour 0,5\,s simulées, et les coûts fixes de lancement des
+noyaux pèsent davantage (section~\ref{sec:scaling}). La plus grande, $N = 200$, est la plus grande pour laquelle
 la simulation tient dans les 8\,Gio du GPU et ses 30 snapshots CSV (42\,Go) sur le
 disque. Le pas de temps est fixé à 0,001\,s. Il respecte le critère CFL du code
 (facteur de sécurité 0,5) en S et en M ; en L, il le dépasse de 4\,\% (limite
@@ -292,6 +292,7 @@ de l'état du cache : en M, l'écriture des 30 snapshots va de 125,9 à 129,6\,s
 analyses Python en L n'ont été lancées qu'une fois, à cause de leur durée (17 minutes).
 
 \subsection{Référence ad-hoc}
+\label{sec:refadhoc}
 
 Le workflow ad-hoc écrit le champ de pression complet tous les 50 pas, dans un fichier
 CSV par snapshot (\code{x,y,z,pressure} pour chaque nœud), et les sismogrammes à la fin
@@ -1155,9 +1156,15 @@ garde une sortie tous les 50 pas, le nombre de sorties croît aussi comme $N$.
 
 \paragraph{Lecture de la figure~\ref{fig:scaling}.} Les axes sont logarithmiques : une
 loi $y \propto N^k$ y est une droite de pente $k$. Le nombre de pas suit la prédiction
-de la CFL (pente mesurée 1,01), et le temps de calcul devient parallèle à la droite $N^4$
-sur les grands maillages (pente 4,06). Le coût par nœud et par pas tombe de 2,5 à
-0,5\,ns entre $N = 25$ et $N = 50$, puis reste constant : au-delà, le GPU est rempli.
+de la CFL (pente mesurée 1,01), et le temps de calcul suit la droite $N^4$ (pente 4,00
+sur toutes les tailles, 4,04 sur les trois plus grandes). Le coût par nœud et par pas
+reste entre 0,34 et 0,58\,ns : il est le plus bas à $N = 50$ (0,34\,ns), remonte
+ensuite et se stabilise à 0,52\,ns à partir de $N = 150$. Une explication probable, que
+nous n'avons pas vérifiée : à $N = 50$, les tableaux du calcul (un million de nœuds)
+tiennent encore en grande partie dans le cache L2 du GPU, ce qui n'est plus le cas
+au-delà. Ces mesures (1 chauffe puis 5 runs par taille, médiane) remplacent celles du
+TP1, prises avant l'ajout des \code{Kokkos::fence()} et écartées comme les autres
+mesures du TP1 (section~\ref{sec:refadhoc}).
 
 \paragraph{Confrontation aux mesures.} Quand $N$ double, nous mesurons des volumes
 multipliés par 7,5 et 7,7 pour les snapshots (modèle : 8) et par 3,8 et 3,9 pour les
@@ -1943,9 +1950,8 @@ campagne un \code{README} ou un fichier de résumé qui indique le commit mesur�
 Contenu & Données brutes & Script \\
 \midrule
 Référence ad-hoc (CSV) & \code{campagne\_gpu\_tp2\_final/} (\code{runs.csv}) & \code{analysis/figure\_reference\_adhoc.py} \\
-Passage à l'échelle & \code{figures/summary.csv}, \code{gpu\_laptop.csv},
-  \code{cfl\_laptop.csv} & \code{benchmark/run\_benchmark.py}, \code{plot\_benchmark.py},
-  \code{plot\_scaling.py} \\
+Passage à l'échelle & \code{scaling\_20261218/} (\code{cfl.csv}) &
+  \code{benchmark/plot\_scaling.py} \\
 Sismogrammes ad-hoc / in situ & \code{sismos\_gpu\_v2/} & \code{figures\_sismos/} \\
 Snapshots ad-hoc / in situ & \code{campagne\_gpu\_tp2\_final/} (\code{runs.csv},
   \code{fusion.csv}) & \code{analysis/bench\_adhoc\_insitu.py},

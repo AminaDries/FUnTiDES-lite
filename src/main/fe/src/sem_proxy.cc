@@ -598,7 +598,104 @@ void SEMproxy::run()
     }
   }
 #endif
-  if (opt_.insitu_vel)
+  // Vitesse du front, regression faite ici sur les pics deja en memoire (meme
+  // methode que analysis/vitesse_insitu.py) : on n'a plus besoin d'ecrire puis
+  // de relire le fichier des pics (2 Go en L).
+  double velFitTime = 0.0;
+  if (opt_.insitu_vel && velNodes > 0)
+  {
+    const auto tFit0 = std::chrono::steady_clock::now();
+    const int interval = opt_.insitu_interval;
+    const int lastAnalyzed = ((num_sample_ - 1) / interval) * interval;
+    const int nbAnalyses = lastAnalyzed / interval + 1;
+    // source supposee au centre de la boite des noeuds (comme le script Python)
+    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    for (std::size_t n = 0; n < velNodes; ++n)
+      for (int k = 0; k < 3; ++k)
+      {
+        const double c = m_mesh->nodeCoord(static_cast<int>(n), k);
+        lo[k] = std::min(lo[k], c);
+        hi[k] = std::max(hi[k], c);
+      }
+    const double src[3] = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2,
+                           (lo[2] + hi[2]) / 2};
+    std::vector<float> rNode(velNodes);
+    double rMaxAll = 0.0;
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      double d2 = 0.0;
+      for (int k = 0; k < 3; ++k)
+      {
+        const double d = m_mesh->nodeCoord(static_cast<int>(n), k) - src[k];
+        d2 += d * d;
+      }
+      rNode[n] = static_cast<float>(std::sqrt(d2));
+      rMaxAll = std::max(rMaxAll, static_cast<double>(rNode[n]));
+    }
+    // 1) couches de 50 m : la premiere ou plus de 10 % des noeuds ont leur pic a
+    //    la derniere analyse marque la limite atteinte par l'onde
+    const int nb50 = static_cast<int>(rMaxAll / 50.0) + 1;
+    std::vector<std::size_t> cnt50(nb50, 0), fin50(nb50, 0);
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      const int c = std::min(static_cast<int>(rNode[n] / 50.0), nb50 - 1);
+      ++cnt50[c];
+      if (velStep[n] / interval == nbAnalyses - 1) ++fin50[c];
+    }
+    double rLim = rMaxAll;
+    for (int c = 0; c < nb50; ++c)
+      if (cnt50[c] > 0 && static_cast<double>(fin50[c]) / cnt50[c] > 0.10)
+      {
+        rLim = 50.0 * c;
+        break;
+      }
+    const double rMin = 150.0;
+    rLim = std::min(rLim, 600.0);  // au-dela, les reflexions sur les bords
+    // 2) moyenne de r et de t_pic par couche de 25 m, puis t = t0 + r / v
+    const int nb25 = rLim > rMin ? static_cast<int>(std::ceil((rLim - rMin) / 25.0)) : 0;
+    std::vector<double> sr(nb25, 0.0), st(nb25, 0.0);
+    std::vector<std::size_t> sn(nb25, 0);
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      const double r = rNode[n];
+      const int ia = velStep[n] / interval;
+      if (r < rMin || r >= rLim || ia <= 0 || ia >= nbAnalyses - 1) continue;
+      const int c = static_cast<int>((r - rMin) / 25.0);
+      if (c < 0 || c >= nb25) continue;
+      sr[c] += r;
+      st[c] += velStep[n] * dt_;
+      ++sn[c];
+    }
+    double mx = 0, my = 0, sxx = 0, sxy = 0;
+    int m = 0;
+    for (int c = 0; c < nb25; ++c)
+      if (sn[c] > 0)
+      {
+        mx += sr[c] / sn[c];
+        my += st[c] / sn[c];
+        ++m;
+      }
+    if (m >= 2)
+    {
+      mx /= m;
+      my /= m;
+      for (int c = 0; c < nb25; ++c)
+        if (sn[c] > 0)
+        {
+          const double x = sr[c] / sn[c] - mx, y = st[c] / sn[c] - my;
+          sxx += x * x;
+          sxy += x * y;
+        }
+      vel_fit_m_s_ = sxy > 0 ? sxx / sxy : 0.0;
+    }
+    velFitTime =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - tFit0).count();
+    vel_fit_s_ = velFitTime;
+    std::cout << "---- In-situ front velocity : " << vel_fit_m_s_ << " m/s (" << m
+              << " shells, r in [" << rMin << ", " << rLim << "[ m, fit "
+              << velFitTime << " s)." << std::endl;
+  }
+  if (opt_.insitu_vel && !opt_.insitu_vel_nofile)
   {
     std::ofstream vf(opt_.insitu_vel_file);
     if (!vf) throw std::runtime_error("Cannot open " + opt_.insitu_vel_file);
@@ -660,13 +757,15 @@ void SEMproxy::run()
 
   if (opt_.fsync_snapshots)
   {
-    if (opt_.insitu_vel) syncFile(opt_.insitu_vel_file);
+    if (opt_.insitu_vel && !opt_.insitu_vel_nofile) syncFile(opt_.insitu_vel_file);
     if (opt_.insitu_hist) syncFile(opt_.insitu_hist_file);
     if (opt_.insitu_stats) syncFile(opt_.insitu_file);
   }
+  // la regression est chronometree a part (vel_fit_s) : on la retire de l'ecriture
   insitu_write_s_ = std::chrono::duration<double>(
                         std::chrono::steady_clock::now() - tWrite0)
-                        .count();
+                        .count() -
+                    velFitTime;
   insitu_stats_s_ = insituTime;
   insitu_hist_s_ = insituHistTime;
   insitu_vel_s_ = insituVelTime;
@@ -1474,7 +1573,7 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
             "slice_image,image_format,image_norm,image_width,image_height,"
             "image_init_s,image_extract_s,image_write_s,image_fsync_s,"
             "image_count,image_bytes,image_mode,image_copy_s,total_time_s,threshold_dref,"
-            "slice_init_s\n";
+            "slice_init_s,vel_fit_s,vel_fit_m_s\n";
   }
   file << std::setprecision(9) << opt_.ex << ',' << opt_.ey << ',' << opt_.ez
        << ',' << opt_.order << ',' << m_mesh->getNumberOfNodes() << ','
@@ -1510,7 +1609,8 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
        << std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                         kProgramStart)
               .count()
-       << ',' << opt_.threshold_dref << ',' << slice_init_s_ << '\n';
+       << ',' << opt_.threshold_dref << ',' << slice_init_s_ << ','
+       << vel_fit_s_ << ',' << vel_fit_m_s_ << '\n';
 }
 
 // Initialize arrays
