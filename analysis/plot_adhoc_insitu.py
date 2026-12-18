@@ -41,6 +41,14 @@ def med(lignes, cle):
     return statistics.median(val(l, cle) for l in lignes)
 
 
+def ecriture_seule(l):
+    """snapshot_write_time_s englobe la sonde de copie et le fsync (ils sont
+    appeles dans saveSnapshot) : on les retire pour avoir des phases disjointes
+    (calcul, copie, ecriture, fsync) qu'on peut empiler sans compter deux fois."""
+    return (val(l, "snapshot_write_time_s") - val(l, "snapshot_copy_s")
+            - val(l, "snapshot_sync_time_s") + val(l, "insitu_write_s"))
+
+
 def collecter(dossier):
     """{(taille, mode): [lignes]} selon les regles de fusion."""
     runs = {}
@@ -78,7 +86,7 @@ def main():
                 "taille": t, "mode": m, "runs": len(r),
                 "total_s": med(r, "wall_s"),
                 "calcul_s": med(r, "compute_time_s"),
-                "ecriture_s": med(r, "snapshot_write_time_s") + med(r, "insitu_write_s"),
+                "ecriture_s": statistics.median(ecriture_seule(l) for l in r),
                 "fsync_s": med(r, "snapshot_sync_time_s"),
                 "analyses_insitu_s": med(r, "insitu_stats_s") + med(r, "insitu_hist_s")
                                      + med(r, "insitu_vel_s"),

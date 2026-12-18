@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")  # pas d'ecran : on enregistre directement le PNG
 import matplotlib.pyplot as plt
 
-DOSSIER = "benchmark/results/images_gpu_20261109_0924"
+DOSSIER = "benchmark/results/images_gpu_v3"
 TAILLES = ["S", "M", "L"]
 MODES = {"host_p6": "CPU", "device_p6": "GPU"}
 PHASES = {  # colonne de metrics.csv -> legende

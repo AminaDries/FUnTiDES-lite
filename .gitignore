@@ -279,3 +279,6 @@ build-kokkos/
 
 
 output_fake/
+benchmark/results/**/insitu_vel.csv
+benchmark/results/**/run*/*.png
+benchmark/results/**/*.ppm

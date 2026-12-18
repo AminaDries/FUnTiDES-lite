@@ -152,6 +152,8 @@ class SEMproxy
   double insitu_stats_s_ = 0.0;  // temps in-situ stats (boucle)
   double insitu_hist_s_ = 0.0;   // temps in-situ histogramme (boucle)
   double insitu_vel_s_ = 0.0;    // temps in-situ pics par noeud (boucle)
+  double vel_fit_s_ = 0.0;       // regression de la vitesse en fin de simulation
+  double vel_fit_m_s_ = 0.0;     // vitesse du front estimee in situ (m/s)
   double insitu_write_s_ = 0.0;  // ecriture (+ fsync) des fichiers in-situ
   double snapshotCopyTime_ = 0.0;  // sonde : 1re lecture du champ par le CPU (snapshots)
   double insitu_copy_s_ = 0.0;     // sonde : idem pour les stats in-situ en mode host
@@ -173,6 +175,9 @@ class SEMproxy
   std::string slice_axis_;
   float slice_pos_;
   std::string slice_folder_;
+    std::vector<int> slice_nodes_;       
+  bool slice_init_done_ = false;       
+  double slice_init_s_ = 0.0;          
 
   
   // images PPM des slices (TP3, partie 1)

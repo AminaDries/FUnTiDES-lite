@@ -63,7 +63,9 @@ def lancer(args, ex, mode, run):
     if mode == "ref":
         cmd += ["--no-seismos"]  # référence : aucune extraction, aucune écriture
     else:
-        cmd += ["--receivers-file", args.receivers, "--seismo-dir", dossier]
+        # --fsync : le solveur ne synchronise les sismos sur le disque qu'avec
+        # cette option ; on la garde pour mesurer la persistance comme avant
+        cmd += ["--receivers-file", args.receivers, "--seismo-dir", dossier, "--fsync"]
     if mode == "avec":
         cmd += ["--insitu-sismos", "--insitu-sismos-file",
                 os.path.join(dossier, "insitu_sismos.csv")]

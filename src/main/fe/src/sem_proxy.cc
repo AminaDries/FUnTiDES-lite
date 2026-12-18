@@ -35,6 +35,22 @@
 
 using namespace SourceAndReceiverUtils;
 
+namespace
+{
+// Debut du programme, pris a l'initialisation statique (avant main) avec une
+// horloge monotone : sert au temps total ecrit dans metrics.csv.
+const auto kProgramStart = std::chrono::steady_clock::now();
+
+// Indice de maille contenant la coordonnee c (domaine [0, L], n mailles).
+// Un point sur la face maximale (c == L) donnerait n : on le ramene dans
+// [0, n-1] pour ne pas sortir du maillage.
+int cellIndex(float c, int n, float L)
+{
+  const int i = static_cast<int>(std::floor((c * n) / L));
+  return std::min(std::max(i, 0), n - 1);
+}
+}  // namespace
+
 SEMproxy::SEMproxy(const SemProxyOptions& opt)
 {
   const int order = opt.order;
@@ -68,6 +84,12 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
 
   seismo_dir_ = opt.seismo_dir;
   readReceivers(opt.receivers_file, opt);
+  // Comportement par defaut annonce explicitement : les sismogrammes sont ecrits
+  // (petit fichier CSV) sauf avec --no-seismos ; le fsync seulement avec --fsync.
+  if (!opt.no_seismos)
+    std::cout << "Seismograms will be written to " << seismo_dir_
+              << "/ (default; --no-seismos to disable, --fsync to sync them)"
+              << std::endl;
 
   bool isModelOnNodes = opt.isModelOnNodes;
   opt_ = opt;
@@ -216,11 +238,15 @@ void SEMproxy::run()
   // Mode "host" (ou build sans Kokkos) : boucles sur l'hote, apres la sonde de copie.
 #ifdef USE_KOKKOS
   const bool insituOnDevice = (opt_.insitu_mode == "device");
-  // Memoire du GPU seul (CudaSpace), PAS la memoire partagee (UVM) : l'hote
-  // relit les classes a chaque analyse ; en UVM la page ferait l'aller-retour
-  // et le pilote finit par la laisser cote hote -> chaque atomic_add du GPU
-  // traverse alors le PCIe (mesure : x70 sur le temps total a M).
+  // Espace memoire par defaut de l'espace d'execution. Verifie a l'execution
+  // (nom affiche au lancement) : \"Cuda\", c'est-a-dire CudaSpace (memoire du GPU
+  // seul), et non CudaUVMSpace, malgre Kokkos_ENABLE_CUDA_UVM=ON. Le gain sur l'histogramme (910 s -> 0,06 s en M, commit 7777beb)
+  // vient de l'histogramme local par equipe (HistogramTeam) : deplacer seulement
+  // ces tampons n'avait rien change.
   using InsituMem = Kokkos::DefaultExecutionSpace::memory_space;
+  if (insituOnDevice)
+    std::cout << "---- In-situ buffers memory space : " << InsituMem::name()
+              << std::endl;
   Kokkos::View<double*, InsituMem> velMaxD("velMaxD", insituOnDevice ? velNodes : 0);
   Kokkos::View<int*, InsituMem> velStepD("velStepD", insituOnDevice ? velNodes : 0);
   Kokkos::View<unsigned long long*, InsituMem> histD(
@@ -244,6 +270,17 @@ void SEMproxy::run()
   const int stopDelaySteps =
       static_cast<int>(std::lround(opt_.stop_after_receivers / dt_));
   std::vector<int> arrivalStep(stopOn ? nb_receivers_ : 0, -1);
+  // Facteur de seuil par recepteur : 1 (seuil absolu), ou dref / d pour suivre la
+  // decroissance de l'amplitude en 1/d (--threshold-dref).
+  std::vector<double> thrScale(nb_receivers_, 1.0);
+  if (opt_.threshold_dref > 0)
+    for (int r = 0; r < nb_receivers_; r++)
+    {
+      double d2 = 0.0;
+      for (int k = 0; k < 3; k++)
+        d2 += (rcv_coords_[r][k] - src_coord_[k]) * (rcv_coords_[r][k] - src_coord_[k]);
+      thrScale[r] = opt_.threshold_dref / std::max(std::sqrt(d2), 1.0);
+    }
   int nbArrived = 0;
   int lastArrival = -1;  // pas ou le dernier recepteur a ete atteint
   planned_steps_ = num_sample_;
@@ -318,7 +355,8 @@ void SEMproxy::run()
       bool declenche = false;
       for (int r = 0; r < nb_receivers_; r++)
         if (triggerStep[r] < 0 &&
-            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.trigger_threshold)
+            std::fabs(pnAtReceiver(r, indexTimeSample)) >
+                opt_.trigger_threshold * thrScale[r])
         {
           triggerStep[r] = indexTimeSample;
           declenche = true;
@@ -508,7 +546,8 @@ void SEMproxy::run()
       const auto startStop = std::chrono::steady_clock::now();
       for (int r = 0; r < nb_receivers_; r++)
         if (arrivalStep[r] < 0 &&
-            std::fabs(pnAtReceiver(r, indexTimeSample)) > opt_.stop_threshold)
+            std::fabs(pnAtReceiver(r, indexTimeSample)) >
+                opt_.stop_threshold * thrScale[r])
         {
           arrivalStep[r] = indexTimeSample;
           if (++nbArrived == nb_receivers_) lastArrival = indexTimeSample;
@@ -559,7 +598,104 @@ void SEMproxy::run()
     }
   }
 #endif
-  if (opt_.insitu_vel)
+  // Vitesse du front, regression faite ici sur les pics deja en memoire (meme
+  // methode que analysis/vitesse_insitu.py) : on n'a plus besoin d'ecrire puis
+  // de relire le fichier des pics (2 Go en L).
+  double velFitTime = 0.0;
+  if (opt_.insitu_vel && velNodes > 0)
+  {
+    const auto tFit0 = std::chrono::steady_clock::now();
+    const int interval = opt_.insitu_interval;
+    const int lastAnalyzed = ((num_sample_ - 1) / interval) * interval;
+    const int nbAnalyses = lastAnalyzed / interval + 1;
+    // source supposee au centre de la boite des noeuds (comme le script Python)
+    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    for (std::size_t n = 0; n < velNodes; ++n)
+      for (int k = 0; k < 3; ++k)
+      {
+        const double c = m_mesh->nodeCoord(static_cast<int>(n), k);
+        lo[k] = std::min(lo[k], c);
+        hi[k] = std::max(hi[k], c);
+      }
+    const double src[3] = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2,
+                           (lo[2] + hi[2]) / 2};
+    std::vector<float> rNode(velNodes);
+    double rMaxAll = 0.0;
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      double d2 = 0.0;
+      for (int k = 0; k < 3; ++k)
+      {
+        const double d = m_mesh->nodeCoord(static_cast<int>(n), k) - src[k];
+        d2 += d * d;
+      }
+      rNode[n] = static_cast<float>(std::sqrt(d2));
+      rMaxAll = std::max(rMaxAll, static_cast<double>(rNode[n]));
+    }
+    // 1) couches de 50 m : la premiere ou plus de 10 % des noeuds ont leur pic a
+    //    la derniere analyse marque la limite atteinte par l'onde
+    const int nb50 = static_cast<int>(rMaxAll / 50.0) + 1;
+    std::vector<std::size_t> cnt50(nb50, 0), fin50(nb50, 0);
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      const int c = std::min(static_cast<int>(rNode[n] / 50.0), nb50 - 1);
+      ++cnt50[c];
+      if (velStep[n] / interval == nbAnalyses - 1) ++fin50[c];
+    }
+    double rLim = rMaxAll;
+    for (int c = 0; c < nb50; ++c)
+      if (cnt50[c] > 0 && static_cast<double>(fin50[c]) / cnt50[c] > 0.10)
+      {
+        rLim = 50.0 * c;
+        break;
+      }
+    const double rMin = 150.0;
+    rLim = std::min(rLim, 600.0);  // au-dela, les reflexions sur les bords
+    // 2) moyenne de r et de t_pic par couche de 25 m, puis t = t0 + r / v
+    const int nb25 = rLim > rMin ? static_cast<int>(std::ceil((rLim - rMin) / 25.0)) : 0;
+    std::vector<double> sr(nb25, 0.0), st(nb25, 0.0);
+    std::vector<std::size_t> sn(nb25, 0);
+    for (std::size_t n = 0; n < velNodes; ++n)
+    {
+      const double r = rNode[n];
+      const int ia = velStep[n] / interval;
+      if (r < rMin || r >= rLim || ia <= 0 || ia >= nbAnalyses - 1) continue;
+      const int c = static_cast<int>((r - rMin) / 25.0);
+      if (c < 0 || c >= nb25) continue;
+      sr[c] += r;
+      st[c] += velStep[n] * dt_;
+      ++sn[c];
+    }
+    double mx = 0, my = 0, sxx = 0, sxy = 0;
+    int m = 0;
+    for (int c = 0; c < nb25; ++c)
+      if (sn[c] > 0)
+      {
+        mx += sr[c] / sn[c];
+        my += st[c] / sn[c];
+        ++m;
+      }
+    if (m >= 2)
+    {
+      mx /= m;
+      my /= m;
+      for (int c = 0; c < nb25; ++c)
+        if (sn[c] > 0)
+        {
+          const double x = sr[c] / sn[c] - mx, y = st[c] / sn[c] - my;
+          sxx += x * x;
+          sxy += x * y;
+        }
+      vel_fit_m_s_ = sxy > 0 ? sxx / sxy : 0.0;
+    }
+    velFitTime =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - tFit0).count();
+    vel_fit_s_ = velFitTime;
+    std::cout << "---- In-situ front velocity : " << vel_fit_m_s_ << " m/s (" << m
+              << " shells, r in [" << rMin << ", " << rLim << "[ m, fit "
+              << velFitTime << " s)." << std::endl;
+  }
+  if (opt_.insitu_vel && !opt_.insitu_vel_nofile)
   {
     std::ofstream vf(opt_.insitu_vel_file);
     if (!vf) throw std::runtime_error("Cannot open " + opt_.insitu_vel_file);
@@ -621,13 +757,15 @@ void SEMproxy::run()
 
   if (opt_.fsync_snapshots)
   {
-    if (opt_.insitu_vel) syncFile(opt_.insitu_vel_file);
+    if (opt_.insitu_vel && !opt_.insitu_vel_nofile) syncFile(opt_.insitu_vel_file);
     if (opt_.insitu_hist) syncFile(opt_.insitu_hist_file);
     if (opt_.insitu_stats) syncFile(opt_.insitu_file);
   }
+  // la regression est chronometree a part (vel_fit_s) : on la retire de l'ecriture
   insitu_write_s_ = std::chrono::duration<double>(
                         std::chrono::steady_clock::now() - tWrite0)
-                        .count();
+                        .count() -
+                    velFitTime;
   insitu_stats_s_ = insituTime;
   insitu_hist_s_ = insituHistTime;
   insitu_vel_s_ = insituVelTime;
@@ -706,21 +844,25 @@ void SEMproxy::run()
     // Persistance (annexe, section 3) : l'ecriture ci-dessus s'arrete quand les
     // donnees sont dans le cache du systeme ; fsync attend qu'elles soient sur
     // le disque. On chronometre fsync a part : persistance = ecriture + fsync.
-    const auto startSync = std::chrono::steady_clock::now();
-    for (const char* nom : {"/seismos.csv", "/receivers.csv"})
+    // Seulement avec --fsync : un run sans option ne force pas l'ecriture disque.
+    if (opt_.fsync_snapshots)
     {
-      const int fd = ::open((seismo_dir_ + nom).c_str(), O_RDONLY);
-      if (fd >= 0)
+      const auto startSync = std::chrono::steady_clock::now();
+      for (const char* nom : {"/seismos.csv", "/receivers.csv"})
       {
-        ::fsync(fd);
-        ::close(fd);
+        const int fd = ::open((seismo_dir_ + nom).c_str(), O_RDONLY);
+        if (fd >= 0)
+        {
+          ::fsync(fd);
+          ::close(fd);
+        }
       }
+      seismo_fsync_s_ = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - startSync)
+                            .count();
+      std::cout << "---- Seismo fsync time   : " << seismo_fsync_s_
+                << " seconds." << std::endl;
     }
-    seismo_fsync_s_ = std::chrono::duration<double>(
-                          std::chrono::steady_clock::now() - startSync)
-                          .count();
-    std::cout << "---- Seismo fsync time   : " << seismo_fsync_s_ << " seconds."
-              << std::endl;
   }
 
   float kerneltime_ms = time_point_cast<microseconds>(totalComputeTime)
@@ -1085,28 +1227,38 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
                                 double& extractTime, double& writeTime,
                                 double& fsyncTime)
 {
+  // ===== Phase 0 (une seule fois) : liste des noeuds du plan =====
+  // Le parcours de tous les noeuds (cout en N^3) n'est fait qu'a la premiere
+  // sortie ; ensuite on ne lit que les noeuds du plan (cout en N^2).
+  if (!slice_init_done_)
+  {
+    const auto ti = std::chrono::steady_clock::now();
+    int axis = 2;                       // 0 = x, 1 = y, 2 = z
+    if (slice_axis_ == "x") axis = 0;
+    if (slice_axis_ == "y") axis = 1;
+    const float tol = 1e-3f;            // tolérance : 1 mm
+    const int nbNodes = m_mesh->getNumberOfNodes();
+    for (int n = 0; n < nbNodes; n++)
+      if (std::abs(m_mesh->nodeCoord(n, axis) - slice_pos_) <= tol)
+        slice_nodes_.push_back(n);
+    slice_init_done_ = true;
+    slice_init_s_ = std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - ti).count();
+  }
+
   // ===== Phase 1 : extraction (traitement in-situ) =====
 #ifdef USE_KOKKOS
   Kokkos::fence();  // attendre que le calcul soit vraiment fini
 #endif
   auto t0 = std::chrono::steady_clock::now();
 
-  int axis = 2;                       // 0 = x, 1 = y, 2 = z
-  if (slice_axis_ == "x") axis = 0;
-  if (slice_axis_ == "y") axis = 1;
-  const float tol = 1e-3f;            // tolérance : 1 mm
-
   struct Point { double x, y, z, p; };  // un point de la slice
   std::vector<Point> points;            // la liste des points mis de côté
+  points.reserve(slice_nodes_.size());  // une seule allocation par sortie
 
-  const int nbNodes = m_mesh->getNumberOfNodes();
-  for (int n = 0; n < nbNodes; n++)
-  {
-    if (std::abs(m_mesh->nodeCoord(n, axis) - slice_pos_) <= tol)
-      points.push_back({m_mesh->nodeCoord(n, 0), m_mesh->nodeCoord(n, 1),
-                        m_mesh->nodeCoord(n, 2), field(n, i1)});
-  }
-
+  for (const int n : slice_nodes_)
+    points.push_back({m_mesh->nodeCoord(n, 0), m_mesh->nodeCoord(n, 1),
+                      m_mesh->nodeCoord(n, 2), field(n, i1)});
   auto t1 = std::chrono::steady_clock::now();
   extractTime += std::chrono::duration<double>(t1 - t0).count();
 
@@ -1138,15 +1290,13 @@ std::size_t SEMproxy::saveSlice(int timestep, const arrayReal& field,
   auto t2 = std::chrono::steady_clock::now();
   writeTime += std::chrono::duration<double>(t2 - t1).count();
 
-  // ===== Phase 3 : fsync (forcer l'écriture réelle sur le disque) =====
-  int fd = ::open(name.str().c_str(), O_WRONLY);
-  if (fd >= 0)
+  // ===== Phase 3 : fsync, seulement avec --fsync 
+  if (opt_.fsync_snapshots)
   {
-    ::fsync(fd);
-    ::close(fd);
+    syncFile(name.str());
+    fsyncTime += std::chrono::duration<double>(
+                     std::chrono::steady_clock::now() - t2).count();
   }
-  auto t3 = std::chrono::steady_clock::now();
-  fsyncTime += std::chrono::duration<double>(t3 - t2).count();
 
   return bytes;
 }
@@ -1367,11 +1517,14 @@ std::size_t SEMproxy::saveSliceImage(int timestep, const arrayReal& field)
   const auto t2 = std::chrono::steady_clock::now();
   image_write_s_ += std::chrono::duration<double>(t2 - tw).count();
   
-  // --- 5. fsync ---
-  syncFile(name.str());
-  image_fsync_s_ += std::chrono::duration<double>(
-                        std::chrono::steady_clock::now() - t2).count();
-
+  // --- 5. fsync : seulement avec --fsync
+  if (opt_.fsync_snapshots)
+  {
+    syncFile(name.str());
+    image_fsync_s_ += std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - t2).count();
+  }
+ 
   image_count_++;
   return bytes;
 }
@@ -1419,7 +1572,8 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
             "planned_steps,stop_check_time_s,"
             "slice_image,image_format,image_norm,image_width,image_height,"
             "image_init_s,image_extract_s,image_write_s,image_fsync_s,"
-            "image_count,image_bytes,image_mode,image_copy_s\n";
+            "image_count,image_bytes,image_mode,image_copy_s,total_time_s,threshold_dref,"
+            "slice_init_s,vel_fit_s,vel_fit_m_s\n";
   }
   file << std::setprecision(9) << opt_.ex << ',' << opt_.ey << ',' << opt_.ez
        << ',' << opt_.order << ',' << m_mesh->getNumberOfNodes() << ','
@@ -1451,8 +1605,12 @@ void SEMproxy::writeMetrics(double computeTime, double snapshotWriteTime,
        << opt_.image_norm << ',' << img_w_ << ',' << img_h_ << ','
        << image_init_s_ << ',' << image_extract_s_ << ',' << image_write_s_
        << ',' << image_fsync_s_ << ',' << image_count_ << ',' << image_bytes_
-       << ',' << opt_.image_mode << ',' << image_copy_s_
-       << '\n';
+       << ',' << opt_.image_mode << ',' << image_copy_s_ << ','
+       << std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                        kProgramStart)
+              .count()
+       << ',' << opt_.threshold_dref << ',' << slice_init_s_ << ','
+       << vel_fit_s_ << ',' << vel_fit_m_s_ << '\n';
 }
 
 // Initialize arrays
@@ -1492,9 +1650,9 @@ void SEMproxy::init_source()
 
   // Get source element index
 
-  int source_index = floor((src_coord_[0] * ex) / lx) +
-                     floor((src_coord_[1] * ey) / ly) * ex +
-                     floor((src_coord_[2] * ez) / lz) * ey * ex;
+  int source_index = cellIndex(src_coord_[0], ex, lx) +
+                     cellIndex(src_coord_[1], ey, ly) * ex +
+                     cellIndex(src_coord_[2], ez, lz) * ey * ex;
 
   for (int i = 0; i < 1; i++)
   {
@@ -1560,9 +1718,9 @@ void SEMproxy::init_source()
   {
     const std::array<float, 3>& rc = rcv_coords_[r];
 
-    int receiver_index = floor((rc[0] * ex) / lx) +
-                         floor((rc[1] * ey) / ly) * ex +
-                         floor((rc[2] * ez) / lz) * ey * ex;
+    int receiver_index = cellIndex(rc[0], ex, lx) +
+                         cellIndex(rc[1], ey, ly) * ex +
+                         cellIndex(rc[2], ez, lz) * ey * ex;
     rhsElementRcv[r] = receiver_index;
 
     float cornerCoordsRcv[8][3];
