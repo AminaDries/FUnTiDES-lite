@@ -152,7 +152,8 @@ dans le dépôt ; leur emplacement est donné en annexe~\ref{sec:annexe}.
 \centering
 \begin{tabular}{ll}
 \toprule
-GPU & NVIDIA GeForce RTX 5050 Laptop, 8\,Gio, pilote 595.99.02, CUDA 13.4 \\
+GPU & NVIDIA GeForce RTX 5050 Laptop, 8\,Gio \\
+Pilote, CUDA & 595.99.02 et CUDA 13.4 ; 595.112.07 et CUDA 13.5 depuis le 13/12/2026 \\
 CPU & Intel Core i7-13650HX (20 threads logiques) \\
 RAM & 31\,Gio \\
 Stockage & SSD local, système de fichiers ext4 \\
@@ -169,8 +170,11 @@ et une partie de l'étude du cas $20^3$, faites sur un portable Ryzen~7 ; elles 
 donnent qu'un ordre de grandeur. La carte
 utilise l'architecture Blackwell, que le Kokkos~4.1 du dépôt ne connaît pas : nous avons
 compilé avec une version récente de Kokkos, qui demande C++20. Ces deux modifications
-restent locales et sont décrites dans \code{BUILD\_GPU.md} ; le code mesuré est celui du
-commit noté dans chaque dossier de résultats.
+sont commitées dans le dépôt (sous-module Kokkos fixé sur une version précise, C++20 dans
+le CMake) et décrites dans \code{BUILD\_GPU.md} ; le code mesuré est celui du commit noté
+dans chaque dossier de résultats. La mise à jour de CUDA (13.4 vers 13.5) a eu lieu
+pendant le projet : chaque comparaison du rapport est faite à l'intérieur d'une même
+campagne, donc avec une seule version.
 
 \subsection{Configurations S, M et L}
 
@@ -380,8 +384,8 @@ appeler \code{Kokkos::fence()} avant de lire les données sur l'hôte, car les n
 s'exécutent de manière asynchrone.
 
 Nous avons choisi le format CSV pour sa lisibilité, même si le sujet recommande un
-format binaire. Nous reviendrons sur les conséquences de ce choix dans la partie
-consacrée à la compression. Les mesures portent sur les trois tailles S, M et L, avec 30
+format binaire. Nous mesurons les conséquences de ce choix en section~\ref{sec:refbin}, contre une
+référence binaire. Les mesures portent sur les trois tailles S, M et L, avec 30
 snapshots pour une durée simulée de 1,5\,s.
 
 \begin{table}[H]
@@ -552,7 +556,8 @@ surcoût est celui de la simulation in situ par rapport à la simulation sans so
 (gris foncé), écriture (rouge), copie GPU$\to$hôte (jaune), analyses in situ
 (bleu-vert) et scripts Python (violet). L'ad-hoc est presque entièrement rouge et
 violet. Pour l'in situ, le calcul domine, et la partie rouge restante est l'écriture du
-fichier des pics par nœud (46\,s pour 2\,Go).
+fichier des pics par nœud (46\,s pour 2\,Go). Le script Python qui relit ce fichier
+pour la vitesse (21,7\,s, mesuré à part) n'apparaît pas sur la figure.
 
 \begin{table}[H]
 \centering
@@ -595,7 +600,7 @@ mesure pas le coût du transfert des données. Cette copie est chronométrée à
 (tableau~\ref{tab:gpuhote}) : elle ne dure que 4,0\,s en taille L, soit environ 30\,\% du
 temps de calcul sur l'hôte. Le facteur compare en réalité deux façons de calculer : le GPU
 traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur le
-workflow complet, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
+simulation complète, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
 pèsent peu dans le temps total. Si les boucles hôte étaient parallélisées, le facteur
 de calcul diminuerait, mais la copie resterait : à elle seule, elle prend 4,0\,s en L,
 soit 3,3 fois le temps des analyses sur GPU (1,2\,s). Même avec un calcul hôte
@@ -628,8 +633,9 @@ différentes, elles donnent un ordre de grandeur et non une comparaison contrôl
 résultats à l'arrondi du CSV près : $9 \times 10^{-9}$ en relatif pour les sismogrammes,
 environ $1{,}3 \times 10^{-6}$ pour les statistiques des snapshots, et 37 nœuds classés
 différemment dans l'histogramme sur $30 \times 8{,}1$ millions (des valeurs à la
-frontière d'une classe). La vitesse déduite des pics in situ est de 1460\,m/s
-($-2{,}7\,\%$) en L ; il faut se limiter aux nœuds à moins de 600\,m de la source, car
+frontière d'une classe). La vitesse déduite des pics in situ est de 1462\,m/s
+($-2{,}5\,\%$) en L, sous-estimée à cause de l'intervalle de 50 pas
+(section~\ref{sec:granularite}) ; il faut se limiter aux nœuds à moins de 600\,m de la source, car
 au-delà, l'onde réfléchie par les bords se superpose à l'onde directe et décale le pic.
 
 \paragraph{Ce qui tient au workflow, ce qui tient au langage.} En L, le workflow ad-hoc
@@ -640,7 +646,7 @@ les scripts des statistiques et de l'histogramme, qui font des calculs très sim
 prennent chacun environ 280\,s, dont 263\,s pour relire les 42\,Go et 16 à 17\,s seulement pour calculer. Le script de la
 vitesse prend 467\,s parce qu'il garde un maximum par nœud sur les 30 fichiers. Si un
 seul script lisait les snapshots une fois pour faire les trois analyses, le Python
-coûterait environ 470\,s au lieu de 1031\,s, et l'in situ resterait environ 15 fois plus
+coûterait environ 470\,s au lieu de 1031\,s, et l'in situ resterait environ 13 fois plus
 rapide. L'écart vient donc du workflow (écrire et relire 42\,Go de texte), pas du
 langage. Pour les sismogrammes, c'est l'inverse (section~\ref{sec:conclusions}).
 
@@ -1148,7 +1154,8 @@ sur les grands maillages (pente 4,06). Le coût par nœud et par pas tombe de 2,
 multipliés par 7,5 et 7,7 pour les snapshots (modèle : 8) et par 3,8 et 3,9 pour les
 slices (modèle : 4), et une extraction des slices multipliée par 7,6 et 7,9
 (figure~\ref{fig:slices}). Le modèle décrit bien les volumes ; il rappelle aussi que
-l'extraction, telle qu'elle est codée, croît comme le cube et non comme le plan.
+l'extraction, telle qu'elle était codée avant la correction de la
+section~\ref{sec:slices}, croissait comme le cube et non comme le plan.
 
 \paragraph{Hypothèses chiffrées.}
 \begin{itemize}
@@ -1568,8 +1575,12 @@ méthode testée. Sur 16 bits, ces pistes ne changent presque rien.
 Avec des bornes fixes pour toute la simulation, le facteur monte à 22 sur 8 bits. Mais
 l'erreur du pire snapshot atteint 10 fois son maximum (1000\,\%), même si elle ne vaut que
 0,27\,\% du maximum global. Ce gain se paie donc par une perte de précision quand la
-pression est faible. Ces résultats dépendent du maillage : il faut les vérifier sur la
-taille visée.
+pression est faible. Des bornes globales restent acceptables pour les analyses qui
+portent sur les fortes valeurs : instants d'arrivée et vitesse du front, maximum du
+champ, images une fois l'onde développée. Elles ne le sont pas pour celles qui dépendent
+des petites valeurs : énergie, statistiques et histogramme des premiers snapshots, et
+tout ce qui porte sur les zones encore presque au repos. Ces résultats dépendent du
+maillage : il faut les vérifier sur la taille visée.
 
 Nous avons aussi appliqué ce codage aux sismogrammes (7 récepteurs, 1499 échantillons ; script \code{analysis/rle\_sismogrammes.py}). Avec 8 bits, le RLE réduit encore la taille d'un facteur 1,5, soit 6,1 au total par rapport à \code{float32}. Avec 16 bits, il ne sert à rien (facteur entre 0,9 et 1,1 selon la taille). Ce gain n'a de toute façon aucun intérêt, car le fichier des sismogrammes ne fait que 160\,Ko.
 
@@ -1643,7 +1654,7 @@ pour toute la simulation.
 \paragraph{Ce que l'in situ permet ici, et qui serait impossible ou coûteux en ad-hoc.}
 Un arrêt anticipé est impossible en ad-hoc : quand on analyse les fichiers, la
 simulation est déjà finie. Pour obtenir les instants d'arrivée au pas près en ad-hoc, il
-faudrait écrire un snapshot à chaque pas, soit 1499 snapshots et 2\,To en L, au lieu de
+faudrait écrire un snapshot à chaque pas, soit 1499 snapshots et 2\,To en CSV en L (425\,Go en binaire), au lieu de
 7 snapshots choisis par la simulation. Et avec des snapshots tous les 50 pas, l'instant
 d'arrivée n'est connu qu'à 50\,ms près (section~\ref{sec:granularite}).
 
@@ -1814,7 +1825,7 @@ oblige à relancer la simulation.
 L'in situ permet en revanche des choses inaccessibles en ad-hoc. Il voit chaque pas de
 temps, et peut donner un maximum ou une énergie exacts là où l'ad-hoc ne voit que les
 pas écrits ; c'est presque gratuit pour les sismogrammes, mais pour un champ complet,
-chaque analyse coûte à peu près un pas de calcul (section~\ref{sec:granularite}). Il donne des résultats pendant la simulation : les images permettent de suivre
+chaque analyse coûte environ 70\,\% d'un pas de calcul (section~\ref{sec:granularite}). Il donne des résultats pendant la simulation : les images permettent de suivre
 un long calcul et de l'arrêter s'il part dans une mauvaise direction. Et il permet à la
 simulation de réagir à son propre état, en écrivant au moment où l'onde arrive ou en
 s'arrêtant une fois l'onde passée, ce qui n'a aucun équivalent en ad-hoc.
@@ -1896,7 +1907,7 @@ pendant le projet :
 \end{itemize}
 Toutes les mesures ont été lancées par nous sur notre machine, et les chiffres du
 rapport ont été vérifiés à partir des données brutes du dépôt
-(annexe~\ref{sec:annexe}). Nous avons relu et compris le texte rendus, et
+(annexe~\ref{sec:annexe}). Nous avons relu et compris le texte rendu, et
 nous en assumons le contenu.
 
 \appendix
@@ -1950,6 +1961,7 @@ Choix du seuil & \code{tp3\_seuils/}, \code{tp3\_seuils\_1sur\_d/} &
   \code{benchmark/bench\_seuils.py} \\
 Référence ad-hoc binaire & \code{campagne\_bin\_20261213\_1926/} &
   \code{analysis/bench\_adhoc\_insitu.py}, \code{analysis/adhoc\_bin\_unepasse.py} \\
+Temps du script de vitesse, test du récepteur au bord & \code{vitesse\_python/} (README) & \code{analysis/vitesse\_insitu.py} \\
 Analyse à chaque pas & \code{chaque\_pas\_20261215\_1327/} &
   \code{benchmark/campagne\_chaque\_pas.sh}, \code{analysis/analyse\_chaque\_pas.py} \\
 Fréquence du GPU & \code{anomalie\_calcul\_20261213\_2011/} &
