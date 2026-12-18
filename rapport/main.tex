@@ -148,6 +148,7 @@ dans le dépôt ; leur emplacement est donné en annexe~\ref{sec:annexe}.
 % =====================================================================
 
 \subsection{Machine}
+\label{sec:machine}
 
 \begin{table}[H]
 \centering
@@ -470,7 +471,7 @@ ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitess
 in situ qu'à moitié. Pour corriger ce point, la régression est maintenant aussi faite
 dans la simulation, à la fin, sur les pics déjà en mémoire, avec la même méthode
 (option \code{--no-insitu-vel-file}, qui n'écrit plus le fichier ; mesures en
-section~\ref{sec:refbin}). Les tableaux~\ref{tab:snap} à~\ref{tab:gpuhote} gardent
+section~\ref{sec:refbin}). Les tableaux~\ref{tab:snap} et~\ref{tab:gpuhote} gardent
 l'ancienne version, avec le fichier. Le script ad-hoc CSV (\code{vitesse\_front.py}) utilise encore notre
 première régression, $r = f(t)$ sur tous les nœuds ; la comparaison des vitesses à
 méthode égale est faite avec la référence binaire (section~\ref{sec:refbin}), dont le
@@ -1836,7 +1837,7 @@ devient plus lent tant qu'il écrit lui-même un gros fichier (les pics par
 nœud), et 1,7 fois plus rapide quand il fait la régression sur place
 (section~\ref{sec:refbin}) : l'in situ ne gagne du temps que s'il remplace vraiment
 l'écriture par des résultats réduits. Le
-volume, lui, reste divisé par 4 à 20, et l'écart grandit comme le nombre de nœuds,
+volume, lui, reste divisé par 4 à 20 quand l'in situ écrit les pics par nœud, et par bien plus quand la régression est faite dans la simulation (10\,Ko au lieu de 8,5\,Go en binaire) ; dans tous les cas, l'écart grandit comme le nombre de nœuds,
 puisque le volume ad-hoc suit $N^3$ alors qu'une statistique fait toujours quelques
 centaines d'octets. Il devient indispensable
 dans deux cas : quand le volume à écrire dépasse ce que le système de fichiers peut
@@ -1953,7 +1954,7 @@ pendant le projet :
         \code{Kokkos::fence}, réductions), sur le débogage du code.
   \item \textbf{Rapport} : reformulation de nos textes et aide à la fusion de nos trois parties en un seul rapport et relecture.
 \end{itemize}
-Toutes les mesures ont été lancées par nous sur notre machine, et les chiffres du
+Toutes les mesures ont été lancées par nous, sur la machine GPU du groupe ou, pour les deux exceptions de la section~\ref{sec:machine}, sur un portable Ryzen~7, et les chiffres du
 rapport ont été vérifiés à partir des données brutes du dépôt
 (annexe~\ref{sec:annexe}). Nous avons relu et compris le texte rendu, et
 nous en assumons le contenu.
