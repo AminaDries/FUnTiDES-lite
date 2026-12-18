@@ -427,7 +427,9 @@ l'avons donc modifiée pour traiter un snapshot à la fois et ne conserver que l
 courant de chaque nœud.
 
 Dans l'approche in situ, nous intégrons les mêmes analyses directement à la boucle de
-simulation. Les statistiques sont ramenées à sept valeurs mises à jour à chaque pas.
+simulation. Les statistiques sont ramenées à sept valeurs, recalculées à chaque pas analysé (tous
+les 50 pas dans nos campagnes, comme les snapshots ad-hoc ; à chaque pas dans
+l'étude de la section~\ref{sec:granularite}).
 Pour calculer la variance, nous utilisons l'algorithme de Welford et la formule de Chan,
 qui évitent les problèmes de stabilité numérique de la formule $E[X^2] - E[X]^2$.
 
@@ -445,7 +447,10 @@ bornes à chaque taille.
 Pour estimer la vitesse du front, la simulation conserve pour chaque nœud le maximum de
 $|p|$ et le pas auquel il est atteint. Elle ne fait pas l'ajustement : un script Python relit
 ensuite ce fichier de pics (2\,Go en taille L) et fait la régression. La vitesse n'est donc
-in situ qu'à moitié. Le temps de ce script n'est pas compté dans les temps in situ, et nous
+in situ qu'à moitié. Le script ad-hoc CSV (\code{vitesse\_front.py}) utilise encore notre
+première régression, $r = f(t)$ sur tous les nœuds ; la comparaison des vitesses à
+méthode égale est faite avec la référence binaire (section~\ref{sec:refbin}), dont le
+script reprend la régression de l'in situ ($t = f(r)$ par couches de 25\,m, $r < 600$\,m). Le temps de ce script n'est pas compté dans les temps in situ, et nous
 ne l'avons pas mesuré.
 
 \begin{table}[H]
@@ -467,6 +472,22 @@ Médiane, quantiles & toutes les données ; approché en flux & elles exigent to
 \caption{Classement des analyses des snapshots.}
 \label{tab:classsnap}
 \end{table}
+
+Ce tableau mélange deux sortes d'agrégation. Welford et Chan réduisent le champ
+\emph{dans l'espace}, à un pas donné : le résultat est une série de sept valeurs par pas
+analysé, qui grandit avec la durée de la simulation. Les analyses qui agrègent
+vraiment \emph{dans le temps} avec une mémoire constante sont celles qu'on met à jour
+sans garder l'historique : le maximum de $\max|p|$ et son pas, l'énergie maximale ou
+intégrée, et le premier pas où un seuil est franchi. Le pic par nœud agrège aussi dans le
+temps, mais avec une mémoire en $N^3$.
+
+Pour estimer la vitesse avec une mémoire indépendante de $N$, on peut garder un état
+par couche de distance plutôt que par nœud : à chaque pas, une réduction sur le GPU
+donne le maximum de $|p|$ dans chaque couche de 25\,m, et l'on conserve pour chaque
+couche le pas où ce maximum est le plus grand (24 couches jusqu'à 600\,m, soit quelques
+centaines d'octets). La régression $t = f(r)$ se fait ensuite sur ces 24 points. On perd
+le détail par nœud : un seul instant par couche, donc pas d'anisotropie visible, et une
+précision limitée par l'épaisseur des couches et par le pas d'analyse.
 
 Ce classement souligne une limite de l'approche in situ : les analyses doivent être
 définies à l'avance. Les statistiques simples peuvent être calculées sans perte
@@ -565,7 +586,13 @@ mesure pas le coût du transfert des données. Cette copie est chronométrée à
 temps de calcul sur l'hôte. Le facteur compare en réalité deux façons de calculer : le GPU
 traite tous les nœuds en même temps, alors que le processeur les parcourt un par un. Sur le
 workflow complet, l'écart est plus faible (112\,s contre 99\,s), parce que les analyses
-pèsent peu dans le temps total.
+pèsent peu dans le temps total. Si les boucles hôte étaient parallélisées, le facteur
+de calcul diminuerait, mais la copie resterait : à elle seule, elle prend 4,0\,s en L,
+soit 3,3 fois le temps des analyses sur GPU (1,2\,s). Même avec un calcul hôte
+instantané, l'hôte resterait donc plus lent. L'argument en faveur du GPU tient alors au
+volume rapatrié (258\,Mo par appel en L contre 56 octets) et au retour des pages vers le
+GPU au pas suivant, que notre chronomètre de calcul ne permet pas d'isoler sur ce
+portable (section~\ref{sec:protocole}).
 
 Ces résultats doivent néanmoins être interprétés avec prudence. Les deux workflows
 reposent sur deux langages différents, Python et C++. Pour deux des trois scripts Python
@@ -1112,6 +1139,21 @@ hypothèses ci-dessus.}
         pour les images, ce coût disparaît. À cette échelle, la façon d'extraire compte
         autant que le volume écrit.
 \end{itemize}
+
+\paragraph{À partir de quelle taille les sorties deviennent-elles le goulot ?} En
+scalabilité faible, chaque GPU produit une sortie toutes les 1,7\,s : 258\,Mo en binaire,
+soit 152\,Mo/s par GPU, et 1,39\,Go en CSV, soit 820\,Mo/s par GPU. Les sorties
+saturent le système de fichiers quand le nombre de GPU multiplié par ce débit atteint sa
+bande passante $B$. Avec $B = 300$\,Go/s, c'est le cas au-delà de 366 GPU en CSV
+(environ $2{,}4 \cdot 10^{10}$ nœuds) et de 1\,970 GPU en binaire
+($1{,}3 \cdot 10^{11}$ nœuds) ; avec $B = 1$\,To/s, au-delà de 1\,220 GPU en CSV
+($7{,}9 \cdot 10^{10}$ nœuds) et de 6\,600 GPU en binaire ($4{,}2 \cdot 10^{11}$
+nœuds). Notre simulation de 19 milliards de nœuds (295 GPU) est donc juste sous la limite
+en CSV avec 300\,Go/s, en supposant tout le système de fichiers disponible pour elle
+seule. En pratique, le CSV sature bien avant, sur chaque GPU : la conversion en texte
+plafonne à environ 42\,Mo/s (section~\ref{sec:snapref}), 20 fois moins que les 820\,Mo/s
+nécessaires, ce que montre déjà notre mesure en L (1006\,s d'écriture pour 51\,s de
+calcul).
 
 \paragraph{Limites.} Les communications entre GPU, l'équilibrage de charge et la
 contention sur le système de fichiers ne sont pas modélisés ; les débits ci-dessus sont
